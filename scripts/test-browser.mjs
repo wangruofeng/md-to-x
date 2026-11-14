@@ -388,12 +388,23 @@ try {
 
   await x.goto("https://x.com/compose/articles/edit/987654327");
   await x.locator('[data-testid="composer"]').waitFor();
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><rect width="12" height="16" fill="red"/></svg>';
+  await context.route("https://images.example.com/progress.svg?rev=1", (route) =>
+    route.fulfill({ contentType: "application/octet-stream", body: svg }),
+  );
   await panel.locator("#source-view").click();
   await panel
     .locator("#markdown")
-    .fill("# 进度测试\n\n![测试图](https://images.example.com/progress.png)");
+    .fill("# 进度测试\n\n![本地图](local.svg)\n\n![网络图](https://images.example.com/progress.svg?rev=1)");
+  await panel.locator("#folder-input").evaluate((input, svg) => {
+    const selection = new DataTransfer();
+    selection.items.add(new File([svg], "local.svg", { type: "image/svg+xml" }));
+    input.files = selection.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, svg);
   await panel.waitForFunction(() =>
-    document.querySelector("#image-summary").textContent.includes("1 张就绪"),
+    document.querySelector("#image-summary").textContent.includes("2 张就绪"),
   );
   await x.evaluate(() => {
     window.celebrated = false;
@@ -417,8 +428,22 @@ try {
   );
   assert.equal(
     await panel.locator("#image-progress").textContent(),
-    "图片导入完成：1 / 1",
+    "图片导入完成：2 / 2",
   );
+  const importedImages = x.locator('[data-testid="composer"] img[data-file-type="image/webp"]');
+  assert.equal(await importedImages.count(), 2);
+  for (const imported of await importedImages.all()) {
+    await imported.evaluate(async (img) => {
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      if (img.naturalWidth !== 24 || img.naturalHeight !== 16 ||
+          ctx.getImageData(0, 0, 1, 1).data[3] !== 255 ||
+          ctx.getImageData(23, 0, 1, 1).data[3] !== 0)
+        throw new Error("WebP 应保留 SVG 的尺寸和透明背景");
+    });
+  }
 
   assert.equal(await x.evaluate(() => window.celebrated), true);
   assert.equal(await panel.locator(".confetti").count(), 0);

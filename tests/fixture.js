@@ -43,6 +43,7 @@ function Fixture() {
             : null,
         handlePastedFiles: (files) => {
           const img = document.createElement("img");
+          img.dataset.fileType = files[0].type;
           img.src = URL.createObjectURL(files[0]);
           document.querySelector("[contenteditable]").append(img);
           return "handled";

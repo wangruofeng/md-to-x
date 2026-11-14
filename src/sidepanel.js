@@ -191,12 +191,43 @@ const readData = (blob) =>
     reader.onerror = () => reject(new Error("无法读取图片"));
     reader.readAsDataURL(blob);
   });
-async function prepareFile(file) {
+async function svgToWebP(file) {
+  const url = URL.createObjectURL(file.slice(0, file.size, "image/svg+xml"));
+  try {
+    const image = new Image();
+    image.src = url;
+    try {
+      await image.decode();
+    } catch {
+      throw new Error("无法读取 SVG 图片");
+    }
+    const canvas = document.createElement("canvas");
+    const longestSide = Math.max(image.naturalWidth, image.naturalHeight);
+    const scale = Math.min(1, 4096 / longestSide);
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const webp = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.95),
+    );
+    if (webp?.type !== "image/webp") throw new Error("无法将 SVG 转换为 WebP");
+    return webp;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+async function prepareFile(file, path) {
+  const isSvg =
+    file.type === "image/svg+xml" ||
+    ((!file.type || file.type === "application/octet-stream") &&
+      /\.svg$/i.test(path.split(/[?#]/)[0]));
+  if (file.size > MAX_IMAGE_BYTES) throw new Error("图片不能超过 15 MB");
+  if (isSvg) file = await svgToWebP(file);
   if (
     !/^image\/(png|jpeg|webp|gif)$/.test(file.type) ||
     file.size > MAX_IMAGE_BYTES
   )
-    throw new Error("图片仅支持 PNG/JPEG/WebP/GIF，且不能超过 15 MB");
+    throw new Error("图片仅支持 PNG/JPEG/WebP/GIF/SVG，且不能超过 15 MB");
   return readData(file);
 }
 async function editor() {
@@ -346,18 +377,22 @@ $("save-draft").onclick = () =>
   );
 $("choose-folder").onclick = () => $("folder-input").click();
 $("folder-input").onchange = async (e) => {
-  files = [...e.target.files];
+  const selectedFiles = [...e.target.files];
+  files = selectedFiles;
   try {
     for (const image of article?.images || []) {
       if (/^(https?:|data:)/.test(image.src)) continue;
-      const file = resolveLocalImage(image.src, files);
-      if (file) assets.set(image.src, await prepareFile(file));
+      const file = resolveLocalImage(image.src, selectedFiles);
+      if (!file) continue;
+      const dataURL = await prepareFile(file, file.name);
+      if (files !== selectedFiles) return;
+      assets.set(image.src, dataURL);
     }
     $("folder-state").textContent =
       `已选择 ${files.length} 个文件；仅载入文章引用的图片`;
     render();
   } catch (e) {
-    message(e.message, true);
+    if (files === selectedFiles) message(e.message, true);
   }
 };
 async function prepareRemoteImages(retry = false) {
@@ -396,8 +431,9 @@ async function prepareRemoteImages(retry = false) {
         }
         const dataURL = await prepareFile(
           new Blob(chunks, {
-            type: response.headers.get("content-type")?.split(";")[0] || "",
+            type: response.headers.get("content-type")?.split(";")[0].trim() || "",
           }),
+          img.src,
         );
         if (generation === documentGeneration) assets.set(img.src, dataURL);
       })();
