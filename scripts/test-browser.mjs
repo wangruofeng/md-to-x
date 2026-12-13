@@ -457,29 +457,15 @@ try {
     await panel.locator("#image-progress").textContent(),
     "图片导入完成：5 / 5",
   );
-  const animations = x.locator(
-    '[data-testid="composer"] img[data-file-type="image/gif"]',
-  );
-  assert.equal(await animations.count(), 3);
-  for (const animationImage of await animations.all()) {
-    const durations = await animationImage.evaluate(async (img) => {
-      const data = await (await fetch(img.src)).arrayBuffer();
-      const decoder = new ImageDecoder({ data, type: "image/gif" });
-      await decoder.tracks.ready;
-      const times = [];
-      for (
-        let frameIndex = 0;
-        frameIndex < decoder.tracks.selectedTrack.frameCount;
-        frameIndex++
-      ) {
-        const { image } = await decoder.decode({ frameIndex });
-        times.push(image.duration);
-        image.close();
-      }
-      decoder.close();
-      return times;
+  const videos = x.locator('[data-testid="composer"] video[data-file-type="video/mp4"]');
+  assert.equal(await videos.count(), 3);
+  for (const video of await videos.all()) {
+    const duration = await video.evaluate(async element => {
+      await element.play();
+      element.pause();
+      return element.duration;
     });
-    assert.deepEqual(durations, [120000, 240000]);
+    assert.ok(Math.abs(duration - 0.36) < 0.01, String(duration));
   }
   const importedImages = x.locator('[data-testid="composer"] img[data-file-type="image/webp"]');
   assert.equal(await importedImages.count(), 2);

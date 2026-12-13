@@ -133,7 +133,15 @@ function render() {
     template.innerHTML = article.html;
     template.content.querySelectorAll("img").forEach((img) => {
       const src = img.getAttribute("src");
-      if (assets.has(src)) img.src = assets.get(src);
+      const asset = assets.get(src);
+      if (asset?.startsWith("data:video/mp4;")) {
+        const video = document.createElement("video");
+        video.src = asset;
+        video.controls = video.loop = video.muted = video.playsInline = true;
+        video.preload = "metadata";
+        video.setAttribute("aria-label", img.alt || "动画视频");
+        img.replaceWith(video);
+      } else if (asset) img.src = asset;
       else if (/^https?:\/\//i.test(src)) {
         img.referrerPolicy = "no-referrer";
       } else if (!src.startsWith("data:")) {
@@ -273,7 +281,7 @@ async function prepareFile(file, path) {
   else if (file.type === "image/webp" ||
     ((!file.type || file.type === "application/octet-stream") &&
       /\.webp$/i.test(path.split(/[?#]/)[0])))
-    file = await prepareWebP(file, MAX_IMAGE_BYTES);
+    return readData(await prepareWebP(file, MAX_IMAGE_BYTES));
   if (
     !/^image\/(png|jpeg|webp|gif)$/.test(file.type) ||
     file.size > MAX_IMAGE_BYTES
@@ -581,7 +589,7 @@ async function prepareRemoteImages(retry = false) {
     }),
   );
   if (generation !== documentGeneration) return;
-  if (images.some((i) => assets.has(i.src))) imageState();
+  if (images.some((i) => assets.has(i.src))) render();
   const failure = results.find((r) => r.status === "rejected");
   if (failure) throw failure.reason;
 }

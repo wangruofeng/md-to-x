@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.12 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.12/md-to-x-0.2.12.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.13 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.13/md-to-x-0.2.13.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 
@@ -62,12 +62,12 @@
 
 ## 图片处理
 
-每张图片在转换前后都需控制在 **15 MB** 以内。格式转换在浏览器本地完成。动画 GIF 超限时，插件会自动缩小尺寸、减少颜色并重试，保留帧数和播放节奏。
+每张图片在转换前后都需控制在 **15 MB** 以内。格式转换在浏览器本地完成。动画 WebP 在本地转为无声 MP4，需要浏览器支持 H.264 编码。超限时会降低分辨率重试。
 
 | 输入格式 | 写入格式 | 处理方式 |
 | --- | --- | --- |
 | PNG、JPEG、GIF、静态 WebP | 原格式 | 直接导入 |
-| 动画 WebP | GIF | 支持本地、网络及 Base64 内嵌图片。GIF 的颜色和半透明效果可能与原图有差异 |
+| 动画 WebP | MP4 | 支持本地、网络及 Base64 内嵌图片。透明区域填充白色，保留一轮动画时长。侧栏预览循环播放，发布后的播放方式由 X 决定 |
 | SVG | WebP | 支持本地和网络图片，保留透明背景，最长边最多 4096 像素 |
 
 例如，文章 `notes/post.md` 引用了以下图片，选择图片文件夹时应选 `notes/`，插件会按相对路径查找子目录中的文件。
@@ -132,7 +132,7 @@ npm run test:e2e            # 独立浏览器端到端测试
 
 开发时在扩展管理页加载 `dist/`。更新代码后重新构建，点击扩展的重新加载按钮并刷新 X 页面。已有 Chromium 时，可使用 `CHROMIUM_PATH` 指定其可执行文件。
 
-浏览器测试使用独立临时用户目录，将 X 请求拦截到本地 DraftJS 测试编辑器，不使用个人登录信息。覆盖编辑预览、草稿、撤销与重做持久化、语法快捷入口、非空保护、富文本、表格和代码块顺序，以及附件长文的全文比对、保存与重载。图片测试验证本地和网络 SVG 均以保留尺寸和透明背景的 WebP 传入测试编辑器。动画 WebP 测试会从本地、网络和 Base64 三种来源导入图片，解码生成的 GIF，核对帧数和每帧时长。
+浏览器测试使用独立临时用户目录，将 X 请求拦截到本地 DraftJS 测试编辑器，不使用个人登录信息。覆盖编辑预览、草稿、撤销与重做持久化、语法快捷入口、非空保护、富文本、表格和代码块顺序，以及附件长文的全文比对、保存与重载。图片测试验证本地和网络 SVG 均以保留尺寸和透明背景的 WebP 传入测试编辑器。动画 WebP 测试会从本地、网络和 Base64 三种来源导入图片，播放生成的 MP4 并核对总时长。
 
 ```text
 src/                 编辑、解析、历史、X 适配与原生内容块桥接
@@ -147,7 +147,7 @@ docs/                设计和实现调研记录
 
 交互参考 [XXD xPoster](https://chromewebstore.google.com/detail/xxd-xposter-drop-in-markd/iimkimodgdjnnmdopeolboakhjmhfbbj) 的原生侧栏体验。本项目独立实现，不包含其源码或品牌资产，也不代表与其存在关联。
 
-依赖 [Marked](https://github.com/markedjs/marked)、[DOMPurify](https://github.com/cure53/DOMPurify)、[yaml](https://github.com/eemeli/yaml) 和 [gifenc](https://github.com/mattdesl/gifenc)；开发测试使用 DraftJS、React、Playwright 和 esbuild。依赖各自遵循其许可证。
+依赖 [Marked](https://github.com/markedjs/marked)、[DOMPurify](https://github.com/cure53/DOMPurify)、[yaml](https://github.com/eemeli/yaml) 和 [Mediabunny](https://github.com/Vanilagy/mediabunny)；开发测试使用 DraftJS、React、Playwright 和 esbuild。依赖各自遵循其许可证。
 
 ## 许可证
 

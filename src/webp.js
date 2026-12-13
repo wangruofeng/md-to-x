@@ -1,4 +1,10 @@
-import { GIFEncoder, quantize, applyPalette } from "gifenc";
+import {
+  BufferTarget,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+  canEncodeVideo,
+} from "mediabunny";
 
 export async function prepareWebP(file, maxBytes) {
   const header = new DataView(await file.slice(0, 21).arrayBuffer());
@@ -25,62 +31,80 @@ export async function prepareWebP(file, maxBytes) {
   });
   try {
     await decoder.tracks.ready;
-    let scale = 1;
-    for (const colors of [255, 127, 127, 63, 63]) {
-      const { blob, estimatedBytes } = await encodeAnimation(
-        decoder,
-        maxBytes,
-        scale,
-        colors,
+    if (!globalThis.VideoEncoder)
+      throw new Error(
+        "当前浏览器缺少 H.264 视频编码器，请使用支持视频编码的 Chrome",
       );
-      if (blob) return blob;
-      // 像素数随边长平方变化。留出余量，限制单次缩小幅度。
-      const ratio = Math.sqrt((maxBytes * 0.9) / estimatedBytes);
-      scale *= Math.max(0.4, Math.min(0.9, ratio));
+    const { frameCount } = decoder.tracks.selectedTrack;
+    let scale = 1;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const buffer = await encodeAnimation(decoder, frameCount, scale);
+      if (buffer.byteLength <= maxBytes)
+        return new Blob([buffer], { type: "video/mp4" });
+      scale *= Math.max(0.4, Math.sqrt((0.85 * maxBytes) / buffer.byteLength));
     }
-    throw new Error("动画自动压缩后仍超过 15 MB，请缩短动画或降低帧率");
+    throw new Error("动画转为 MP4 后仍超过 15 MB，请缩短动画");
   } finally {
     decoder.close();
   }
 }
 
-async function encodeAnimation(decoder, maxBytes, scale, colors) {
-  const { frameCount, repetitionCount } = decoder.tracks.selectedTrack;
-  const gif = GIFEncoder();
-  let ctx;
-  for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
-    const { image } = await decoder.decode({ frameIndex });
-    try {
-      const width = Math.max(1, Math.round(image.displayWidth * scale));
-      const height = Math.max(1, Math.round(image.displayHeight * scale));
-      ctx ??= new OffscreenCanvas(width, height).getContext("2d", {
-        willReadFrequently: true,
-      });
-      ctx.globalCompositeOperation = "copy";
-      ctx.drawImage(image, 0, 0);
-      const { data } = ctx.getImageData(0, 0, width, height);
-      // 每帧使用独立调色板，索引 0 留给透明背景。
-      const palette = quantize(data, colors, { format: "rgb444" });
-      const pixels = applyPalette(data, palette);
-      for (let i = 0; i < pixels.length; i++)
-        pixels[i] = data[i * 4 + 3] < 128 ? 0 : pixels[i] + 1;
-      palette.unshift([0, 0, 0]);
-      gif.writeFrame(pixels, width, height, {
-        palette,
-        transparent: true,
-        transparentIndex: 0,
-        dispose: 2,
-        delay: image.duration / 1000,
-        repeat: repetitionCount === Infinity ? 0 : repetitionCount || -1,
-      });
-      // 预留 GIF 结束字节，超限时按已编码帧的平均体积估算整段大小。
-      const bytes = gif.bytesView().length;
-      if (bytes >= maxBytes)
-        return { estimatedBytes: (bytes * frameCount) / (frameIndex + 1) };
-    } finally {
-      image.close();
+async function encodeAnimation(decoder, frameCount, scale) {
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat(), target });
+  let ctx, source;
+  let timestamp = 0;
+  try {
+    for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+      const { image } = await decoder.decode({ frameIndex });
+      try {
+        if (!source) {
+          const { displayWidth, displayHeight } = image;
+          // H.264 的 4:2:0 编码需要偶数宽高。
+          const ratio = Math.min(
+            1920 / Math.max(displayWidth, displayHeight),
+            Math.max(scale, 64 / Math.min(displayWidth, displayHeight)),
+          );
+          const width = Math.max(
+            64,
+            2 * Math.round((displayWidth * ratio) / 2),
+          );
+          const height = Math.max(
+            64,
+            2 * Math.round((displayHeight * ratio) / 2),
+          );
+          const bitrate = Math.max(250000, Math.round(width * height * 4));
+          if (!(await canEncodeVideo("avc", { width, height, bitrate })))
+            throw new Error(
+              "当前浏览器无法编码此尺寸的 H.264 视频，请检查 Chrome 视频编码支持",
+            );
+          const canvas = new OffscreenCanvas(width, height);
+          ctx = canvas.getContext("2d", { alpha: false });
+          source = new CanvasSource(canvas, { codec: "avc", bitrate });
+          output.addVideoTrack(source);
+          await output.start();
+        }
+        const { width, height } = ctx.canvas;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, width, height);
+        const fit = Math.min(
+          width / image.displayWidth,
+          height / image.displayHeight,
+        );
+        const w = image.displayWidth * fit;
+        const h = image.displayHeight * fit;
+        ctx.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+        const duration = image.duration || 100000;
+        await source.add(timestamp / 1e6, duration / 1e6);
+        timestamp += duration;
+      } finally {
+        image.close();
+      }
     }
+    await output.finalize();
+    return target.buffer;
+  } catch (error) {
+    await output.cancel().catch(() => {});
+    throw error;
   }
-  gif.finish();
-  return { blob: new Blob([gif.bytesView()], { type: "image/gif" }) };
 }

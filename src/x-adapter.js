@@ -55,7 +55,7 @@ export async function writeArticle(
     payload.segments.some(
       (s) =>
         s.type === "image" &&
-        !/^data:image\/(png|jpeg|webp|gif);base64,/.test(s.dataURL || ""),
+        !/^data:(?:image\/(png|jpeg|webp|gif)|video\/mp4);base64,/.test(s.dataURL || ""),
     )
   )
     throw new Error("图片尚未准备好");
@@ -200,7 +200,7 @@ export async function writeArticle(
       transfer.items.add(
         new win.File(
           [bytes],
-          `article-${i}.${header.includes("jpeg") ? "jpg" : header.match(/image\/(\w+)/)[1]}`,
+          `article-${i}.${header.includes("jpeg") ? "jpg" : header.match(/\/(\w+)/)[1]}`,
           { type: header.match(/data:([^;]+)/)[1] },
         ),
       );

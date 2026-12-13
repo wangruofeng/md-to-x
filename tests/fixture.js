@@ -42,7 +42,7 @@ function Fixture() {
             ? { component: TableBlock, editable: false }
             : null,
         handlePastedFiles: (files) => {
-          const img = document.createElement("img");
+          const img = document.createElement(files[0].type === "video/mp4" ? "video" : "img");
           img.dataset.fileType = files[0].type;
           img.src = URL.createObjectURL(files[0]);
           document.querySelector("[contenteditable]").append(img);
