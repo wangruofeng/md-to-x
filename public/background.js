@@ -9,12 +9,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     message.type !== "MDX_NATIVE_TABLE"
   )
     return;
-  if (!sender.url?.startsWith("https://x.com/compose/articles/edit/")) {
-    reply({ error: "当前页面不是 X 长文草稿" });
+  // X 站内导航可能复用文档。限定来源和文档，在实际执行时核对草稿。
+  if (sender.origin !== "https://x.com" || !sender.documentId ||
+      !/^https:\/\/x\.com\/compose\/articles\/edit\/\d+(?:\/focus)?\/?(?:[?#]|$)/.test(message.draftURL)) {
+    reply({ error: "请在 X 文章编辑页重新检查连接" });
     return;
   }
   (async () => {
-    const target = { tabId: sender.tab.id };
+    const target = { tabId: sender.tab.id, documentIds: [sender.documentId] };
     await chrome.scripting.executeScript({
       target,
       world: "MAIN",
@@ -23,14 +25,16 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const [result] = await chrome.scripting.executeScript({
       target,
       world: "MAIN",
-      func: async (request) => {
+      func: async (request, draftURL) => {
+        if (location.href !== draftURL)
+          return { error: "草稿已切换，请重新检查连接" };
         try {
           return await globalThis.__mdxNativeTable(request);
         } catch (error) {
           return { error: error.message };
         }
       },
-      args: [message.request],
+      args: [message.request, message.draftURL],
     });
     return result.result || { error: "未收到 X 表格接口响应" };
   })().then(reply, (error) => reply({ error: error.message }));

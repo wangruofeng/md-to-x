@@ -71,12 +71,14 @@ async function receiveArticle(message, options) {
     }
     if (location.href !== url) throw new Error("草稿已切换，请重新检查连接");
   }
-  return writeArticle(payload, options);
+  return writeArticle(payload, { ...options, nativeTable: request => nativeTable(request, url) });
 }
 
-async function nativeTable(request) {
+async function nativeTable(request, draftURL) {
+  if (location.href !== draftURL) throw new Error("草稿已切换，请重新检查连接");
   const result = await chrome.runtime.sendMessage({
     type: "MDX_NATIVE_TABLE",
+    draftURL,
     request,
   });
   if (result?.error) throw new Error(result.error);
@@ -161,7 +163,7 @@ if (!globalThis.__mdToX) {
         url: location.href,
         time: Date.now(),
       };
-      nativeTable({ action: "read" }).then(
+      nativeTable({ action: "read" }, inspectedDraft.url).then(
         (data) => {
           backup.markdown = data.markdown;
           reply(backup);
@@ -227,7 +229,6 @@ if (!globalThis.__mdToX) {
         capability = value;
       },
       overwrite: revision ? inspectedDraft : null,
-      nativeTable,
       onProgress: (progress) =>
         chrome.runtime
           .sendMessage({

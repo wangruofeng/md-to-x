@@ -102,11 +102,16 @@ export async function writeArticle(
   if (payload.compatibleDraft && payload.compatibleDraft !== url)
     throw new Error("草稿已切换，请重新检查连接");
   if (nativeTable) {
-    const capability = await checkNative(
-      nativeTable,
-      url,
-      hasBlocks && !payload.compatibleDraft,
-    );
+    let capability;
+    try {
+      capability = await checkNative(nativeTable, url, hasBlocks && !payload.compatibleDraft);
+    } catch (error) {
+      // 普通空白草稿可以直接粘贴。覆盖、续写和原生块仍须通过原有检查。
+      if (hasBlocks || overwrite || resume || document.defaultView.location.href !== url ||
+          !inspectEditor(document, url).ready || /草稿已切换/.test(error.message))
+        throw error;
+      capability = { ready: false, reason: error.message, attempts: 1 };
+    }
     onCapability(capability);
     if (resume && resume.native !== capability.ready)
       throw new Error("原生接口状态已变化，无法安全续写");

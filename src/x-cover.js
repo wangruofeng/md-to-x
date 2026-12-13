@@ -9,7 +9,7 @@ let pending;
 
 function locate(url) {
   const { title, body } = articleNodes(document);
-  if (!title || !body || location.href !== url || !/^\/compose\/articles\/edit\/\d+\/?$/.test(location.pathname))
+  if (!title || !body || location.href !== url || !/^\/compose\/articles\/edit\/\d+(?:\/focus)?\/?$/.test(location.pathname))
     throw new Error("草稿已变化，请重新检查");
   const scope = title.closest('[data-testid="primaryColumn"],main,[role="main"]') || document;
   const beforeTitle = el => !el.contains(title) && !el.contains(body) && !body.contains(el) &&

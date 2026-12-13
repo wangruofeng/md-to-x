@@ -804,7 +804,8 @@ $("import").onclick = $("welcome-import").onclick = () =>
   $("file-input").click();
 $("file-input").onchange = (e) =>
   importFile(e.target.files[0]).catch((e) => message(e.message, true));
-const sampleVideo = "./mdx-assets/demo.mp4";
+const sampleVideo = "https://cdn.jsdelivr.net/gh/wangruofeng/md-to-x@v0.2.20/public/mdx-assets/demo.mp4";
+const bundledVideo = "./mdx-assets/demo.mp4";
 $("sample").onclick = () =>
   load({
     filename: "欢迎使用.md",
@@ -1089,7 +1090,7 @@ async function prepareRemoteImages(retry = false, only = null) {
     ).filter(
       (i) =>
         (!only || i.src === only) &&
-        (i.src === sampleVideo || localAsset.test(i.src) ||
+        (i.src === bundledVideo || localAsset.test(i.src) ||
           /^(https?:|data:image\/webp;base64,)/i.test(i.src)) &&
         !assets.has(i.src),
     ) || [];
@@ -1122,15 +1123,25 @@ async function prepareRemoteImages(retry = false, only = null) {
           return;
         }
         const limit = movie(img.src) ? maxVideo : MAX_IMAGE_BYTES;
-        const response = await fetch(img.src === sampleVideo ? chrome.runtime.getURL(sampleVideo.slice(2)) : img.src, {
+        const bundled = () => fetch(chrome.runtime.getURL(bundledVideo.slice(2)), { signal });
+        const options = {
           credentials: "omit",
           referrerPolicy: "no-referrer",
           redirect: "error",
           signal: AbortSignal.any([
             signal,
-            AbortSignal.timeout(movie(img.src) ? 90000 : 20000),
+            AbortSignal.timeout(img.src === sampleVideo ? 5000 : movie(img.src) ? 90000 : 20000),
           ]),
-        });
+        };
+        let response;
+        if (img.src === bundledVideo) response = await bundled();
+        else if (img.src === sampleVideo) {
+          // 网络受限时使用同一份随包资源，不改变导出的公开地址。
+          response = await fetch(img.src, options).catch(() => null);
+          signal.throwIfAborted();
+          if (!response?.ok || !response.headers.get("content-type")?.startsWith("video/mp4"))
+            response = await bundled();
+        } else response = await fetch(img.src, options);
         if (!response.ok) throw new Error(`素材加载失败：${response.status}`);
         const length = Number(response.headers.get("content-length"));
         if (length > limit) throw new Error("网络素材超过大小限制");
@@ -1578,7 +1589,7 @@ async function publish(previous = null) {
     message(entry.status + (entry.coverResult ? "。" + entry.coverResult : ""));
   } catch (e) {
     const location =
-      entry && info.labels[done] ? " · 待核对 " + info.labels[done] : "";
+      entry && !/尚未写入/.test(e.message) && info.labels[done] ? " · 待核对 " + info.labels[done] : "";
     if (entry) entry.status = e.message + location;
     message(e.message + location, true);
   } finally {

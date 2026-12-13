@@ -38,6 +38,8 @@ try {
         : '<div id="root"></div><script src="/fixture.js"></script>',
     }),
   );
+  const demoURL = "https://cdn.jsdelivr.net/gh/wangruofeng/md-to-x@v0.2.20/public/mdx-assets/demo.mp4";
+  await context.route(demoURL, route => route.fulfill({path:"public/mdx-assets/demo.mp4", contentType:"video/mp4"}));
   const panel = await context.newPage();
   const errors = [];
   panel.on("pageerror", (e) => errors.push(e.message));
@@ -45,6 +47,7 @@ try {
   await panel.getByText("先试一篇示例").click();
   await panel.locator("#markdown").waitFor();
   const initialSource = await panel.locator("#markdown").inputValue();
+  assert.ok(initialSource.includes(demoURL));
   await panel.locator("#markdown").fill(initialSource + "\n历史版本一");
   await panel.locator("#markdown").fill(initialSource + "\n历史版本二");
   await panel.locator("#markdown").press("Meta+z");
@@ -709,7 +712,16 @@ try {
   await x.getByText(/能够支撑选型的证据/).waitFor();
 
   await x.goto("https://x.com/compose/articles");
-  await x.setContent(`<main><button onclick="location.href='/compose/articles/edit/2132123771511414784'">撰写文章</button></main>`);
+  await x.locator('[data-testid="composer"]').waitFor();
+  await x.evaluate(() => {
+    const create = document.createElement("button");
+    create.textContent = "撰写文章";
+    create.onclick = () => {
+      history.pushState({}, "", "/compose/articles/edit/2132123771511414784");
+      create.remove();
+    };
+    document.querySelector("main").prepend(create);
+  });
   await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
   await panel.evaluate(() => document.querySelector("#check-editor").click());
   await x.waitForURL("**/edit/2132123771511414784");
@@ -731,6 +743,19 @@ try {
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
   assert.equal(await panel.locator("#image-progress").textContent(), "视频 1/1 · 表格转图片 1/1");
   await x.waitForFunction(() => document.querySelector('[data-testid="composer"] video[data-file-type="video/mp4"]')?.duration === 5, null, {timeout:6000});
+  // 只去掉视频引用，在相同表格模式下对照正文和媒体数量。
+  const withVideo = await x.locator('[data-testid="composer"]').innerText();
+  await x.goto("https://x.com/compose/articles");
+  await x.locator('[data-testid="composer"]').waitFor();
+  await x.evaluate(() => history.pushState({}, "", "/compose/articles/edit/2132123771511414785"));
+  await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+  await panel.locator("#markdown").fill(initialSource.replace("![五秒倒计时](" + demoURL + ")", ""));
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => !document.querySelector("#write").disabled,null,{timeout:8000});
+  assert.match(await panel.locator("#status-message").textContent(), /已写入 X 草稿/);
+  assert.equal(await panel.locator("#image-progress").textContent(), "表格转图片 1/1");
+  assert.equal(await x.locator('[data-testid="composer"] video').count(),0);
+  assert.equal((await x.locator('[data-testid="composer"]').innerText()).replace(/\s/g,""),withVideo.replace(/\s/g,""));
   await tableOption.uncheck();
   await panel.waitForFunction(async () => (await chrome.storage.local.get("tableAsImage")).tableAsImage === false);
   await panel.reload();

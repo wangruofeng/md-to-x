@@ -157,3 +157,32 @@ test("1800 字符分段不产生尾部空段，封面独立于正文素材", () 
   assert.deepEqual(article.segments.map(s => s.text.length), [1800,2]);
   assert.equal(parseArticle("---\ncover: javascript:alert(1)\n---\n正文",{document:page()}).cover,"");
 });
+
+test("空白草稿的可选原生检查报错时，普通正文仍可粘贴且只写一次", async () => {
+  const doc = page();
+  const win = doc.defaultView;
+  win.DataTransfer = class extends Map {};
+  win.DataTransfer.prototype.setData = Map.prototype.set;
+  win.ClipboardEvent = class extends win.Event {
+    constructor(type, options) {
+      super(type, options);
+      this.clipboardData = options.clipboardData;
+    }
+  };
+  const body = doc.querySelector("[contenteditable]");
+  let writes = 0;
+  body.addEventListener("paste", event => {
+    writes++;
+    body.append(event.clipboardData.get("text/plain"));
+  });
+  const result = await writeArticle({
+    title: "示例",
+    segments: [{ type: "html", text: "正文", html: "<p>正文</p>" }],
+  }, {
+    document: doc, url,
+    nativeTable: async () => { throw new Error("当前页面不是 X 长文草稿"); },
+  });
+  assert.equal(result.success, true);
+  assert.equal(writes, 1);
+  assert.equal(body.textContent, "正文");
+});

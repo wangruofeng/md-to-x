@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.20 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.20/md-to-x-0.2.20.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.21 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.21/md-to-x-0.2.21.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 
@@ -21,7 +21,7 @@
 1. 打开 [最新 Release](https://github.com/wangruofeng/md-to-x/releases/latest)，下载附件中以 `md-to-x-` 开头的 ZIP，解压到准备长期保留的目录。
 2. 在 Chrome 地址栏打开 `chrome://extensions`，开启「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的文件夹。
-4. 点击扩展图标打开侧边栏。首次使用可点击「先试一篇示例」，切换源码和预览，查看表格的三种对齐效果，并播放内置的 5 秒无声 MP4 倒计时。
+4. 点击扩展图标打开侧边栏。首次使用可点击「先试一篇示例」，切换源码和预览，查看表格的三种对齐效果，并播放公开链接的 5 秒无声 MP4 倒计时（网络不可用时使用随包副本）。
 
 ## 导入文章
 
