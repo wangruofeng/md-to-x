@@ -60,6 +60,15 @@ const remoteAttempts = new Set();
 let documentGeneration = 0;
 let mediaLinks = new Map();
 const source = $("markdown");
+const autoCover = $("auto-cover");
+autoCover.onchange = async () => {
+  cover.render();
+  try {
+    await storage.set({ autoCover: autoCover.checked });
+  } catch {
+    message("封面设置仅在本次侧栏中生效，未能保存到本机", true);
+  }
+};
 const tableOption = $("table-as-image");
 tableOption.onchange = async () => {
   try {
@@ -599,9 +608,9 @@ function renderDrafts() {
       "draft-delete",
     );
     remove.setAttribute("aria-label", "删除草稿");
-    row.append(
-      open,
-      meta,
+    const actions = document.createElement("div");
+    actions.className = "draft-actions";
+    actions.append(
       button(d.pinned ? "取消置顶" : "置顶", () =>
         update({ pinned: !d.pinned }),
       ),
@@ -612,8 +621,15 @@ function renderDrafts() {
       button("导出", () => exportMarkdown(d)),
       remove,
     );
+    ["pin", "pencil", "download", "trash"].forEach((name, index) => {
+      const icon = document.createElement("span");
+      icon.dataset.icon = name;
+      actions.children[index].prepend(icon);
+    });
+    row.append(open, meta, actions);
     list.append(row);
   }
+  renderIcons(list);
   if (!list.children.length)
     list.textContent = query ? "没有匹配的草稿" : "还没有保存的版本。";
 }
@@ -788,6 +804,7 @@ $("import").onclick = $("welcome-import").onclick = () =>
   $("file-input").click();
 $("file-input").onchange = (e) =>
   importFile(e.target.files[0]).catch((e) => message(e.message, true));
+const sampleVideo = "./mdx-assets/demo.mp4";
 $("sample").onclick = () =>
   load({
     filename: "欢迎使用.md",
@@ -811,6 +828,12 @@ $("sample").onclick = () =>
 | 写作 | 完成初稿 | 30 分钟 |
 | 校对 | 核对引用 | 5 分钟 |
 | 合计 | — | 45 分钟 |
+
+## 视频导入测试
+
+播放下面的 5 秒无声视频，看看倒计时是否流畅。
+
+![五秒倒计时](${sampleVideo})
 
 > 好的工具，让表达更轻松。`,
   });
@@ -1066,7 +1089,7 @@ async function prepareRemoteImages(retry = false, only = null) {
     ).filter(
       (i) =>
         (!only || i.src === only) &&
-        (localAsset.test(i.src) ||
+        (i.src === sampleVideo || localAsset.test(i.src) ||
           /^(https?:|data:image\/webp;base64,)/i.test(i.src)) &&
         !assets.has(i.src),
     ) || [];
@@ -1099,7 +1122,7 @@ async function prepareRemoteImages(retry = false, only = null) {
           return;
         }
         const limit = movie(img.src) ? maxVideo : MAX_IMAGE_BYTES;
-        const response = await fetch(img.src, {
+        const response = await fetch(img.src === sampleVideo ? chrome.runtime.getURL(sampleVideo.slice(2)) : img.src, {
           credentials: "omit",
           referrerPolicy: "no-referrer",
           redirect: "error",
@@ -1302,9 +1325,49 @@ $("preflight").onclick = () => {
     error: publishingError(title),
     media: article.media.length ? mediaSummary(article.media) : "",
     cover: !!cover.currentCover(),
+    missingCover: !!cover.reference() && !cover.currentCover(),
     write: () => publish(),
     inspect: async () => connectionText(await editor(false)),
   });
+};
+function freeze(disabled) {
+  document.querySelectorAll("button,input,textarea,select").forEach((el) => {
+    el.disabled = disabled;
+  });
+}
+
+async function sendCover(target) {
+  const data = await cover.uploadData();
+  const send = token => chrome.tabs.sendMessage(target.id, {
+    type: "MDX_COVER", url: target.draftURL, data, token,
+  });
+  let result = await send();
+  if (result?.confirm) {
+    if (!confirm("X 草稿已有封面或无法确认是否为空。要替换封面吗？取消将保留原封面，不影响正文。"))
+      return "已跳过封面，原封面已保留";
+    result = await send(result.confirm);
+  }
+  if (!result?.ok) throw new Error(result?.error || "未收到封面确认，请在 X 核对");
+  return "封面 1/1 · 已检测到预览";
+}
+
+$("cover-send").onclick = async () => {
+  if (busy || !cover.currentCover()) return;
+  busy = true;
+  freeze(true);
+  try {
+    const target = await editor(false);
+    if (draftURL && draftURL !== target.draftURL &&
+        !confirm("当前 X 草稿与本地关联的草稿不同。仍要上传到当前草稿吗？")) return;
+    message("正在单独上传封面…");
+    message(await sendCover(target));
+  } catch (error) {
+    message("封面未确认：" + error.message, true);
+  } finally {
+    busy = false;
+    freeze(false);
+    render();
+  }
 };
 $("write").onclick = () => publish();
 $("resume").onclick = () => publish(recovery);
@@ -1317,12 +1380,6 @@ async function publish(previous = null) {
     info,
     done = previous?.done || 0;
   let result;
-  const freeze = (disabled) => {
-    document.querySelectorAll("button,input,textarea,select").forEach((el) => {
-      el.disabled = disabled;
-    });
-    source.disabled = disabled;
-  };
   freeze(true);
   try {
     const title = $("article-title").value.trim();
@@ -1410,7 +1467,7 @@ async function publish(previous = null) {
       mode,
       status: "写入中断或未收到结果，请检查 X 草稿",
       progress: summary(info.kinds, done),
-      cover: !!cover.currentCover(),
+      cover: !!(cover.currentCover() || cover.reference()),
       tableImages: asImage && !!info.counts.table,
       images: (info.counts.image || 0) + (asImage ? info.counts.table || 0 : 0),
       videos: info.counts.video || 0,
@@ -1472,6 +1529,13 @@ async function publish(previous = null) {
         : null;
       throw new Error(result.error);
     }
+    if (result.unverified) {
+      done = kinds.length;
+      recovery = null;
+      entry.status = result.unverified;
+      message(entry.status);
+      return;
+    }
     if (!result.success) throw new Error("未收到写入确认，请检查原稿");
     draftURL = target.draftURL;
     await save();
@@ -1500,7 +1564,18 @@ async function publish(previous = null) {
         result.audit.links < result.audit.expectedLinks)
     )
       entry.status += "。媒体或链接数量需复核，请查看报告";
-    message(entry.status + (entry.cover ? "。请手动设置封面" : ""));
+    if (entry.cover) {
+      entry.coverResult = "自动上传已关闭";
+      if (autoCover.checked) {
+        message("正文已写入，正在上传封面…");
+        try {
+          entry.coverResult = await sendCover(target);
+        } catch (error) {
+          entry.coverResult = "封面未确认：" + error.message + "。可在素材中单独上传或下载";
+        }
+      }
+    }
+    message(entry.status + (entry.coverResult ? "。" + entry.coverResult : ""));
   } catch (e) {
     const location =
       entry && info.labels[done] ? " · 待核对 " + info.labels[done] : "";
@@ -1554,6 +1629,7 @@ $("help").onclick = () => $("help-dialog").showModal();
 renderIcons();
 try {
   const preferences = await storage.get("tableAsImage");
+  autoCover.checked = (await storage.get("autoCover")).autoCover !== false;
   tableOption.checked = preferences.tableAsImage !== false;
   const result = await storage.get("current");
   const saved = await storage.get("drafts");

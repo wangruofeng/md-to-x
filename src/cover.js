@@ -40,7 +40,7 @@ export function coverManager({ getArticle, imageData, save }) {
       $("cover-scale").value = 1;
       $("cover-x").value = $("cover-y").value = 50;
       canvas.hidden = $("crop-controls").hidden = false;
-      $("crop-note").textContent = "保存后请下载封面，在 X 文章顶部手动设置。";
+      $("crop-note").textContent = "保存后将优先使用此裁剪图。";
       crop();
     } catch {
       if (sequence === current)
@@ -51,11 +51,29 @@ export function coverManager({ getArticle, imageData, save }) {
     const data = override ?? imageData(getArticle()?.cover || "");
     return data?.startsWith("data:image/") ? data : "";
   }
+  async function uploadData() {
+    const src = currentCover();
+    if (!src) throw new Error("封面未加载，请检查图片或选择文章文件夹");
+    if (override) return src;
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const frame = document.createElement("canvas");
+    frame.width = 1600;
+    frame.height = 640;
+    const ctx = frame.getContext("2d");
+    const scale = Math.max(frame.width / img.width, frame.height / img.height);
+    const w = img.width * scale, h = img.height * scale;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, frame.width, frame.height);
+    ctx.drawImage(img, (frame.width - w) / 2, (frame.height - h) / 2, w, h);
+    return frame.toDataURL("image/jpeg", 0.9);
+  }
   function render() {
     const src = currentCover();
     const thumb = $("cover-thumb"),
       download = $("cover-save");
-    thumb.hidden = download.hidden = !src;
+    thumb.hidden = download.hidden = $("cover-send").hidden = !src;
     $("cover-remove").hidden = !src && !getArticle()?.cover;
     if (src) {
       if (thumb.getAttribute("src") !== src) thumb.src = src;
@@ -66,7 +84,7 @@ export function coverManager({ getArticle, imageData, save }) {
       download.removeAttribute("href");
     }
     $("cover-note").textContent = src
-      ? "封面单独下载，请在 X 中手动设置。"
+      ? $("auto-cover").checked ? "正文写入后自动上传，已有封面会先确认。" : "自动上传已关闭，可单独上传或下载。"
       : getArticle()?.cover && override == null
         ? "已识别 cover，等待加载。可选择文章所在文件夹。"
         : "可从正文选图或上传本地图片。";
@@ -125,6 +143,7 @@ export function coverManager({ getArticle, imageData, save }) {
   return {
     render,
     currentCover,
+    uploadData,
     snapshot: () => override,
     load: (value) => {
       override = value;

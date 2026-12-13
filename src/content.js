@@ -1,3 +1,4 @@
+import { uploadCover } from "./x-cover.js";
 import { articleBody, articleNodes } from "./editor-body.js";
 import { inspectEditor, writeArticle } from "./x-adapter.js";
 function celebrate() {
@@ -114,6 +115,16 @@ if (!globalThis.__mdToX) {
   let stop = false;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (message.type === "MDX_COVER") {
+      if (busy) {
+        reply({ error: "正在写入，请稍候" });
+        return;
+      }
+      busy = true;
+      uploadCover(message).finally(() => { busy = false; })
+        .then(reply, error => reply({ error: error.message }));
+      return true;
+    }
     if (message.type === "MDX_VERIFY") {
       if (busy || location.href !== message.url) {
         reply({ error: "请打开记录对应的草稿，等待写入结束后核对" });

@@ -43,6 +43,7 @@ try {
   panel.on("pageerror", (e) => errors.push(e.message));
   await panel.goto(`chrome-extension://${id}/sidepanel.html`);
   await panel.getByText("先试一篇示例").click();
+  await panel.locator("#markdown").waitFor();
   const initialSource = await panel.locator("#markdown").inputValue();
   await panel.locator("#markdown").fill(initialSource + "\n历史版本一");
   await panel.locator("#markdown").fill(initialSource + "\n历史版本二");
@@ -78,7 +79,7 @@ try {
   assert.match(initialSource, /\| 环节 \| 主要任务 \| 用时 \|/);
   assert.equal(await panel.locator("#preview table tbody tr").count(), 4);
   assert.equal(await panel.locator("#preview table td").last().textContent(), "45 分钟");
-  assert.match(await panel.locator("#stats").textContent(), /1 表格/);
+  assert.match(await panel.locator("#stats").textContent(), /1 视频 · 1 表格/);
   await panel.locator("#x-preview").click();
   await panel.locator("#x-result img").evaluate(img => img.decode());
   assert.equal(await panel.locator("#x-result table").count(),0);
@@ -480,6 +481,7 @@ try {
   assert.equal(await panel.locator('[data-tab="drafts"]').evaluate(node =>
     getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
   await panel.screenshot({ path: "artifacts/assets.png" });
+  assert.equal(await panel.locator("#auto-cover").isChecked(), true);
   await panel.locator("#cover-open").click();
   await panel.locator("#cover-select").selectOption("0");
   await panel.locator("#cover-canvas").waitFor();
@@ -513,6 +515,23 @@ try {
       .observe(line, { childList: true });
   });
   await x.evaluate(() => {
+    const cover = document.createElement("section");
+    cover.dataset.testid = "articleCover";
+    cover.innerHTML = '<button>Add cover image</button><input type="file" accept="image/*" hidden>';
+    document.querySelector("textarea").before(cover);
+    cover.querySelector("input").onchange = event => {
+      const file = event.target.files[0];
+      const modal = document.createElement("div");
+      modal.setAttribute("role", "dialog");
+      modal.innerHTML = 'Crop image<canvas></canvas><button>Apply</button>';
+      document.body.append(modal);
+      modal.querySelector("button").onclick = () => {
+        modal.remove();
+        const img = new Image();
+        img.src = URL.createObjectURL(file);
+        cover.append(img);
+      };
+    };
     window.celebrated = false;
     new MutationObserver(() => {
       if (document.querySelector(".mdx-confetti")) window.celebrated = true;
@@ -542,7 +561,8 @@ try {
   assert.match(await panel.locator("#stats").textContent(), /2 图片 · 3 视频 · 1 表格/);
   await panel.locator("#report").click();
   assert.match(await panel.locator("#pub-body").innerText(), /视频 3\/3/);
-  assert.match(await panel.locator("#pub-body").innerText(), /封面/);
+  assert.match(await panel.locator("#pub-body").innerText(), /封面 1\/1/);
+  assert.equal(await x.locator('[data-testid="articleCover"] img').evaluate(img => img.naturalWidth / img.naturalHeight), 2);
   await panel.screenshot({path:"artifacts/report.png"});
   await worker.evaluate(id=>chrome.tabs.update(id,{active:true}),target.id);
   await panel.getByText("复核当前 X 草稿",{exact:true}).click();
@@ -590,6 +610,15 @@ try {
     "彩带从 X 正文顶部中央播放",
   );
   await x.waitForFunction(() => !document.querySelector(".mdx-confetti"));
+  const priorBody = await x.locator('[data-testid="composer"]').innerText();
+  for (const replace of [false, true]) {
+    await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+    panel.once("dialog", dialog => replace ? dialog.accept() : dialog.dismiss());
+    await panel.evaluate(() => document.querySelector("#cover-send").click());
+    await panel.waitForFunction(() => !document.querySelector("#cover-send").disabled,null,{timeout:6000});
+    assert.equal(await x.locator('[data-testid="articleCover"] img').count(), replace ? 2 : 1);
+    assert.equal(await x.locator('[data-testid="composer"]').innerText(), priorBody);
+  }
   await x.evaluate(() => {
     window.celebrated = false;
   });
@@ -700,13 +729,15 @@ try {
     return img.naturalWidth;
   }), 1200);
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
-  assert.equal(await panel.locator("#image-progress").textContent(), "表格转图片 1/1");
+  assert.equal(await panel.locator("#image-progress").textContent(), "视频 1/1 · 表格转图片 1/1");
+  await x.waitForFunction(() => document.querySelector('[data-testid="composer"] video[data-file-type="video/mp4"]')?.duration === 5, null, {timeout:6000});
   await tableOption.uncheck();
   await panel.waitForFunction(async () => (await chrome.storage.local.get("tableAsImage")).tableAsImage === false);
   await panel.reload();
   await panel.locator("#markdown").waitFor();
   assert.equal(await tableOption.isChecked(), false);
-  await panel.locator("#markdown").fill(initialSource);
+  // 原生表格覆盖用例单独测试文字和表格，模拟器的媒体节点独立于 DraftJS 状态。
+  await panel.locator("#markdown").fill(initialSource.replace(/## 视频导入测试[\s\S]*?(?=> 好的工具)/, ""));
   await x.goto("https://x.com/compose/articles/edit/987654329");
   await x.locator('[data-testid="composer"]').waitFor();
   await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
@@ -773,6 +804,32 @@ try {
     document.body.replaceChildren(document.createElement("textarea"), editor);
     document.querySelector("textarea").maxLength = 100;
   });
+  // 复现非原生编辑器在表格 PNG 两侧插入控件和占位字符的情况。
+  await x.evaluate(() => {
+    const body = document.querySelector('[data-testid="composer"]');
+    body.addEventListener("paste", event => {
+      if (!event.clipboardData.files.length) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const button = document.createElement("button");
+      button.textContent = "删除图片";
+      body.append("\u200b", document.createElement(event.clipboardData.files[0].type === "video/mp4" ? "video" : "img"), button, "\ufffc");
+    }, true);
+  });
+  await tableOption.check();
+  await panel.locator("#markdown").fill(initialSource);
+  await panel.locator("#article-title").fill("把写作的时间，还给写作");
+  await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => !document.querySelector("#write").disabled,null,{timeout:6000});
+  assert.match(await panel.locator("#status-message").textContent(),/已写入 X 草稿/);
+  assert.equal(await x.locator('[data-testid="composer"] img').count(),1);
+  assert.match(await x.locator('[data-testid="composer"]').textContent(),/专注内容.*删除图片.*好的工具，让表达更轻松。/s);
+  await x.evaluate(() => {
+    document.querySelector("textarea").value = "";
+    document.querySelector('[data-testid="composer"]').replaceChildren();
+  });
+  await tableOption.uncheck();
   await panel.locator("#source-view").click();
   await panel.locator("#markdown").fill("# 兼容测试\n\n前文\n\n| 名称 |\n| --- |\n| 甲 |\n\n后文");
   const checkQuietly = async () => {
@@ -926,6 +983,52 @@ try {
   await panel.locator("#tools").click();
   await panel.screenshot({path:"artifacts/tools.png"});
   await panel.keyboard.press("Escape");
+  const path = (await panel.locator("#markdown").inputValue()).match(/\.\/mdx-assets\/[^)]+/)[0];
+  await panel.locator("#markdown").fill("---\ncover: " + path + "\n---\n# 封面测试\n\n只有正文");
+  await panel.locator("#article-title").fill("封面测试");
+  await panel.evaluate(() => document.querySelector("#auto-cover").click());
+  await panel.waitForFunction(async () => (await chrome.storage.local.get("autoCover")).autoCover === false);
+  await panel.waitForFunction(() => document.querySelector("#save-state").textContent === "已自动保存");
+  await panel.reload();
+  await panel.waitForFunction(() => !!document.querySelector("#cover-thumb").getAttribute("src"),null,{timeout:5000});
+  assert.equal(await panel.locator("#auto-cover").isChecked(),false);
+  await x.goto("https://x.com/compose/articles/edit/987654339");
+  await x.locator('[data-testid="composer"]').waitFor();
+  await x.evaluate(() => {
+    const zone = document.createElement("section");
+    zone.innerHTML = '<button>添加封面</button><input type="file" accept="image/*">';
+    document.querySelector("textarea").before(zone);
+    zone.querySelector("input").onchange = event => {
+      const img = new Image();
+      img.src = URL.createObjectURL(event.target.files[0]);
+      zone.append(img);
+    };
+  });
+  await worker.evaluate(id=>chrome.tabs.update(id,{active:true}),target.id);
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => !document.querySelector("#write").disabled,null,{timeout:8000});
+  assert.match(await panel.locator("#status-message").textContent(), /自动上传已关闭/);
+  assert.equal(await x.locator("section img").count(),0);
+  await panel.evaluate(() => document.querySelector("#cover-send").click());
+  await panel.waitForFunction(() => !document.querySelector("#cover-send").disabled,null,{timeout:6000});
+  assert.equal(await x.locator("section img").evaluate(img => img.naturalWidth / img.naturalHeight), 2.5);
+  assert.equal(await x.locator('[data-testid="composer"]').innerText().then(s=>s.trim()),"只有正文");
+  await panel.evaluate(() => document.querySelector("#auto-cover").click());
+  await x.goto("https://x.com/compose/articles/edit/987654340");
+  await x.locator('[data-testid="composer"]').waitFor();
+  await x.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.id = "unrelated";
+    input.accept = "image/*";
+    document.querySelector("textarea").before(input);
+  });
+  await worker.evaluate(id=>chrome.tabs.update(id,{active:true}),target.id);
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => !document.querySelector("#write").disabled,null,{timeout:8000});
+  assert.match(await panel.locator("#status-message").textContent(), /已写入 X 草稿.*封面未确认/);
+  assert.equal(await x.locator("#unrelated").evaluate(input => input.files.length),0);
+  assert.equal(await x.locator('[data-testid="composer"]').innerText().then(s=>s.trim()),"只有正文");
   assert.deepEqual(errors, []);
   console.log(
     "浏览器检查通过：文件导入、侧栏预览、草稿恢复、400px 布局、网络图片自动加载、真实 DraftJS 富文本和图片传递、多表格顺序/对齐/格式、代码块语言/缩进/空行/混排/保存重载、覆盖保护、封面、检查、报告、备份、停止及续写、单项重试",

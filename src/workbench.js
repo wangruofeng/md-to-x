@@ -290,7 +290,7 @@ export function installTools({
     if (coverSrc) {
       const img = new Image();
       img.src = coverSrc;
-      img.alt = "封面示意，需手动设置";
+      img.alt = "文章封面预览";
       out.append(img);
     }
     const title = document.createElement("h1");

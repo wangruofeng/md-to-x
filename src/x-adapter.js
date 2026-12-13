@@ -1,3 +1,4 @@
+import { editorText, normalizeText, verifyBody } from "./body-check.js";
 import { articleNodes as nodes } from "./editor-body.js";
 
 export function inspectEditor(document, url) {
@@ -292,7 +293,9 @@ export async function writeArticle(
       continue;
     }
     const transfer = new win.DataTransfer();
-    const previous = body.textContent;
+    const expectedPart =
+      segment.type === "html" ? normalizeText(segment.text) : "";
+    const previous = expectedPart ? normalizeText(editorText(body)) : "";
     const rules = body.querySelectorAll("hr").length;
     const media = body.querySelectorAll(
       'img,video,[data-block-type="atomic"]',
@@ -318,44 +321,32 @@ export async function writeArticle(
         clipboardData: transfer,
       }),
     );
-    await until(() =>
-      segment.type === "html"
-        ? !segment.text.trim()
-          ? body.querySelectorAll("hr").length > rules
-          : body.textContent !== previous &&
-            body.textContent
-              .replace(/\s/g, "")
-              .includes(segment.text.replace(/\s/g, ""))
-        : body.querySelectorAll('img,video,[data-block-type="atomic"]').length >
-          media,
-    );
+    await until(() => {
+      if (segment.type !== "html")
+        return (
+          body.querySelectorAll('img,video,[data-block-type="atomic"]').length >
+          media
+        );
+      if (!expectedPart) return body.querySelectorAll("hr").length > rules;
+      const actual = normalizeText(editorText(body));
+      return actual !== previous && actual.includes(expectedPart);
+    });
     mark(i + 1);
     onProgress({
       done: i + 1,
       total: payload.segments.length,
     });
   }
-  const normalize = (text) => text.replace(/\s/g, "");
-  const imported = nativeTable
-    ? await nativeTable({ action: "read" })
-    : { text: body.textContent };
-  const expected = payload.segments
-    .filter((s) => s.type === "html")
-    .map((s) => s.text)
-    .join("");
-  if (!normalize(imported.text).includes(normalize(expected)))
-    throw new Error(
-      "正文完整性校验失败，可能有内容缺失，请检查 X 草稿，勿重复导入。",
-    );
-  if (nativeTable) {
-    const expectedMarkdown = payload.segments
-      .filter((s) => s.type === "table" || s.type === "code")
-      .map((s) => s.markdown);
-    if (JSON.stringify(imported.markdown) !== JSON.stringify(expectedMarkdown))
-      throw new Error(
-        "表格或代码块完整性校验失败，请检查 X 草稿，勿重复导入。",
-      );
-  }
+  const verification = await verifyBody(
+    payload.segments,
+    async () =>
+      nativeTable
+        ? nativeTable({ action: "read" })
+        : { text: editorText(body), markdown: [] },
+    ensureActive,
+    pause,
+  );
+  if (verification.unverified) return verification;
   if (title.value !== payload.title)
     throw new Error("标题校验失败，请检查 X 草稿");
   const expectedLinks = payload.segments.flatMap((segment) => {
@@ -380,7 +371,7 @@ export async function writeArticle(
   return {
     success: true,
     audit: {
-      text: [...normalize(expected)].length,
+      text: verification.characters,
       links: matched,
       expectedLinks: expectedLinks.length,
       images: body.querySelectorAll("img").length,

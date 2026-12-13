@@ -215,9 +215,10 @@
         </div>
         <section class="cover-box">
           <div class="pub-row"><strong>文章封面</strong><button id="cover-open" class="text-button small">设置封面</button></div>
+          <label class="table-option cover-option">自动上传封面<input id="auto-cover" type="checkbox" role="switch" checked></label>
           <img id="cover-thumb" alt="封面预览" hidden>
           <div id="cover-note" class="small muted"></div>
-          <div class="pub-row"><a id="cover-save" download="cover.jpg" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
+          <div class="pub-row"><button id="cover-send" class="button outline" hidden>单独上传封面</button><a id="cover-save" download="cover.jpg" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
         </section>
         <button id="choose-folder" class="button outline wide">
           <span data-icon="folder"></span>选择素材文件夹
@@ -244,8 +245,11 @@
             当前编辑内容自动保存。点击「存草稿」可另存一个版本，最多保留 20 份。
           </p>
         </div>
-        <input id="draft-search" type="search" aria-label="搜索草稿" placeholder="搜索标题或正文">
-        <div class="pub-row"><button class="text-button small" id="versions">当前文章历史版本</button><button class="text-button small" id="undo-delete" hidden>撤销删除</button></div>
+        <label class="draft-search">
+          <span data-icon="search"></span>
+          <input id="draft-search" type="search" aria-label="搜索草稿" placeholder="搜索标题或正文">
+        </label>
+        <div class="pub-row"><button class="text-button small" id="versions"><span data-icon="history"></span>当前文章历史版本</button><button class="text-button small" id="undo-delete" hidden>撤销删除</button></div>
         <div id="draft-list"></div>
       </section>
 
@@ -326,7 +330,7 @@
       <select id="cover-select" aria-label="从正文选择封面"></select>
       <canvas id="cover-canvas" width="1600" height="900" hidden></canvas>
       <div id="crop-controls" hidden>
-        <label>比例<select id="cover-ratio"><option value="1.77777778">16:9</option><option value="2.5">5:2</option><option value="2">2:1</option></select></label>
+        <label>比例<select id="cover-ratio"><option value="1.77777778">16:9</option><option value="2.5" selected>5:2</option><option value="2">2:1</option></select></label>
         <label>缩放<input type="range" id="cover-scale" min="1" max="3" step=".01" value="1"></label>
         <label>水平<input type="range" id="cover-x" value="50"></label>
         <label>垂直<input type="range" id="cover-y" value="50"></label>

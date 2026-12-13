@@ -1,3 +1,4 @@
+import { renderIcons } from "./icons.js";
 const $ = (id) => document.getElementById(id);
 const dialog = $("pub-dialog"),
   root = $("pub-body");
@@ -29,8 +30,15 @@ function action(label, callback, parent = root) {
     }
   };
   parent.append(button);
+  return button;
+}
+function recordIcon(name) {
+  const icon = document.createElement("span");
+  icon.dataset.icon = name;
+  return icon;
 }
 function show(title) {
+  dialog.classList.remove("records-view");
   $("pub-title").textContent = title;
   root.replaceChildren();
   if (!dialog.open) dialog.showModal();
@@ -43,6 +51,7 @@ function draftLink(url, parent = root) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   parent.append(link);
+  return link;
 }
 export function describe(article, kind, data, source) {
   const kinds = article.segments.map((s) =>
@@ -120,6 +129,7 @@ export function checkPanel({
   asImage,
   media,
   cover,
+  missingCover,
   inspect,
   write,
   error,
@@ -133,7 +143,9 @@ export function checkPanel({
   );
   if (info.counts.table)
     line(asImage ? "表格将转为 PNG，链接不可点击" : "表格将使用原生接口");
-  line(cover ? "封面已准备，请在 X 手动设置" : "未选择封面（可选）");
+  if (missingCover) line("封面尚未加载，可在素材中检查。正文可继续写入。", "pub-warn");
+  else if (cover) line($("auto-cover").checked ? "正文写入后将自动上传封面" : "封面已准备，自动上传已关闭");
+  else line("未选择封面（可选）");
   if (media) line(media, "pub-warn");
   if (error) line(error, "pub-warn");
   for (const img of info.missing)
@@ -249,40 +261,53 @@ export function journal(storage, restore) {
         line(row.verification, match ? "pub-ok" : "pub-warn");
         await put("writeRecords", row, 30);
       });
-    if (row.cover) line("封面请从素材页下载，在 X 手动设置。");
+    if (row.cover) line(row.coverResult || "封面未自动上传，可在素材中单独上传或下载。");
     draftLink(row.url);
   }
   $("report").onclick = () => report(last);
   $("records").onclick = async () => {
-    show("写入记录");
     const list = await read("writeRecords");
+    show("写入记录");
+    dialog.classList.add("records-view");
+    const count = document.createElement("small");
+    count.textContent = list.length;
+    $("pub-title").append(count);
     if (!list.length) line("暂无记录。本机保留最近 30 次结果。");
     for (const item of list) {
       const entry = document.createElement("section");
       entry.className = "write-entry";
       const title = document.createElement("strong");
-      title.textContent = item.title;
+      title.textContent = item.title || "未命名文章";
+      const marker = document.createElement("b");
+      const stopped = /^已取消|已按要求停止/.test(item.status);
+      const written = /^已写入 X 草稿/.test(item.status) && !item.status.includes("需复核");
+      marker.textContent = stopped ? (item.status.startsWith("已取消") ? "已取消" : "已停止")
+        : written ? "已写入" : "待核对";
+      entry.dataset.state = stopped ? "idle" : written ? "written" : "review";
       const meta = document.createElement("small");
       meta.textContent = new Date(item.time).toLocaleString("zh-CN") + " · v" + item.version;
+      meta.prepend(marker);
       const status = document.createElement("span");
       status.textContent = item.status;
       const actions = document.createElement("div");
       actions.className = "entry-actions";
-      action("查看报告", () => report(item), actions);
-      draftLink(item.url, actions);
-      entry.append(title, meta, status, actions);
+      action("查看报告", () => report(item), actions).prepend(recordIcon("file"));
+      draftLink(item.url, actions)?.append(recordIcon("external"));
+      entry.append(meta, title, status, actions);
       root.append(entry);
     }
     if (list.length) {
       const footer = document.createElement("footer");
       footer.className = "records-footer";
+      footer.append("本机保留最近 30 条记录");
       root.append(footer);
       action("清空记录", async () => {
         if (!confirm("清空本机写入记录？不会删除 X 草稿。")) return;
         await storage.set({ writeRecords: [] });
         $("report").hidden = true;
         dialog.close();
-      }, footer);
+      }, footer).prepend(recordIcon("trash"));
+      renderIcons(root);
     }
   };
   $("backups").onclick = async () => {
