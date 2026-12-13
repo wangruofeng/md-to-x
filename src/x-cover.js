@@ -7,6 +7,40 @@ const fileSelector = 'input[type="file"]:not([disabled]):not([multiple])';
 const dialogs = () => [...document.querySelectorAll('[role="dialog"],dialog[open]')];
 let pending;
 
+function coverFormat(accept) {
+  const types = accept.toLowerCase().split(",").map(value => value.trim());
+  if (!accept.trim() || types.some(type => ["*/*", "image/*", "image/webp", ".webp"].includes(type)))
+    return "image/webp";
+  if (types.some(type => ["image/png", ".png"].includes(type))) return "image/png";
+  if (types.some(type => ["image/jpeg", "image/jpg", ".jpeg", ".jpg"].includes(type))) return "image/jpeg";
+  return null;
+}
+
+async function coverFile(data, format) {
+  const type = /^data:(image\/(?:webp|png|jpeg));base64,/.exec(data)?.[1];
+  if (!type) throw new Error("封面格式有误");
+  // 已保存的旧版 JPEG 和只接受指定格式的上传控件均在提交前适配。
+  if (type !== format) {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (format === "image/jpeg") {
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.drawImage(image, 0, 0);
+    data = canvas.toDataURL(format, 0.95);
+    if (!data.startsWith("data:" + format + ";base64,")) throw new Error("浏览器无法生成封面格式");
+  }
+  const bytes = Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0));
+  const extension = format === "image/jpeg" ? "jpg" : format.slice(6);
+  return new File([bytes], "cover." + extension, { type: format });
+}
+
 function locate(url) {
   const { title, body } = articleNodes(document);
   if (!title || !body || location.href !== url || !/^\/compose\/articles\/edit\/\d+(?:\/focus)?\/?$/.test(location.pathname))
@@ -24,7 +58,7 @@ function locate(url) {
       if (files.length > 1) break;
       if (!files.length) continue;
       const file = files[0];
-      if (!file.accept || /image|\.jpe?g/i.test(file.accept)) {
+      if (coverFormat(file.accept)) {
         if (!matches.has(file)) matches.set(file, zone);
       }
       break;
@@ -54,10 +88,14 @@ export async function uploadCover({ url, data, token }) {
     pending = { ...state, url, token: crypto.randomUUID() };
     return { confirm: pending.token };
   }
-  if (!data.startsWith("data:image/jpeg;base64,")) throw new Error("封面格式有误");
-  const bytes = Uint8Array.from(atob(data.split(",")[1]), c => c.charCodeAt(0));
+  const format = coverFormat(state.file.accept);
+  const file = await coverFile(data, format);
+  const latest = locate(url);
+  if (latest.file !== state.file || latest.revision !== state.revision ||
+      latest.empty !== state.empty || coverFormat(latest.file.accept) !== format)
+    throw new Error("封面已变化，请重新确认");
   const transfer = new DataTransfer();
-  transfer.items.add(new File([bytes], "cover.jpg", { type: "image/jpeg" }));
+  transfer.items.add(file);
   const prior = new Set(dialogs());
   const input = state.file;
   input.files = transfer.files;

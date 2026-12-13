@@ -488,7 +488,18 @@ try {
   await panel.locator("#cover-open").click();
   await panel.locator("#cover-select").selectOption("0");
   await panel.locator("#cover-canvas").waitFor();
+  const picker = panel.locator("#cover-upload");
+  assert.match(await picker.getAttribute("accept"), /image\/svg\+xml/);
+  await picker.setInputFiles({name:"bad.svg",mimeType:"image/svg+xml",buffer:Buffer.from("invalid")});
+  await panel.getByText("无法解码封面，请选择其他图片。").waitFor({timeout:3000});
+  await picker.setInputFiles({name:"cover.SVG",mimeType:"application/octet-stream",
+    buffer:Buffer.from(svg.replace('width="24" height="16"', 'viewBox="0 0 24 16"'))});
+  await panel.getByText(/保存时优先转为 WebP/).waitFor({timeout:3000});
   await panel.locator("#cover-ratio").selectOption("2");
+  assert.deepEqual(await panel.locator("#cover-canvas").evaluate(canvas => {
+    const ctx = canvas.getContext("2d");
+    return [100,1500].map(x=>[...ctx.getImageData(x,400,1,1).data]);
+  }), [[255,0,0,255],[0,0,0,0]]);
   await panel.emulateMedia({colorScheme:"dark"});
   await panel.setViewportSize({width:340,height:720});
   await panel.screenshot({path:"artifacts/cover-dark.png"});
@@ -501,7 +512,7 @@ try {
     await img.decode();
     return img.naturalWidth / img.naturalHeight;
   }),2);
-  assert.match(await panel.locator("#cover-save").getAttribute("href"), /^data:image\/jpeg/);
+  assert.match(await panel.locator("#cover-save").getAttribute("href"), /^data:image\/webp/);
   assert.equal(await panel.locator("#asset-count").textContent(), "5");
   await panel.locator(".image-row").first().click();
   await panel.locator("#asset-full img").evaluate(img => img.decode());
@@ -614,12 +625,16 @@ try {
   );
   await x.waitForFunction(() => !document.querySelector(".mdx-confetti"));
   const priorBody = await x.locator('[data-testid="composer"]').innerText();
-  for (const replace of [false, true]) {
+  const coverInput = x.locator('[data-testid="articleCover"] input');
+  assert.equal(await coverInput.evaluate(el => el.files[0].name), "cover.webp");
+  for (const [replace, accept, expected] of [[false, "image/*", "image/webp"], [true, ".jpg,.png", "image/png"], [true, "image/jpeg", "image/jpeg"]]) {
+    await coverInput.evaluate((el, accept) => el.accept = accept, accept);
     await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
     panel.once("dialog", dialog => replace ? dialog.accept() : dialog.dismiss());
     await panel.evaluate(() => document.querySelector("#cover-send").click());
     await panel.waitForFunction(() => !document.querySelector("#cover-send").disabled,null,{timeout:6000});
-    assert.equal(await x.locator('[data-testid="articleCover"] img').count(), replace ? 2 : 1);
+    assert.equal(await x.locator('[data-testid="articleCover"] img').count(), expected === "image/jpeg" ? 3 : replace ? 2 : 1);
+    assert.equal(await coverInput.evaluate(el => el.files[0].type), expected);
     assert.equal(await x.locator('[data-testid="composer"]').innerText(), priorBody);
   }
   await x.evaluate(() => {
@@ -1017,6 +1032,14 @@ try {
   await panel.reload();
   await panel.waitForFunction(() => !!document.querySelector("#cover-thumb").getAttribute("src"),null,{timeout:5000});
   assert.equal(await panel.locator("#auto-cover").isChecked(),false);
+  await panel.locator("#markdown").fill("---\ncover: https://images.example.com/progress.svg?rev=1\n---\n# 封面测试\n\n只有正文");
+  await panel.waitForFunction(()=>document.querySelector("#cover-thumb").src.startsWith("data:image/webp"),null,{timeout:5000});
+  const [savedCover] = await Promise.all([
+    panel.waitForEvent("download",{timeout:5000}),
+    panel.evaluate(()=>document.querySelector("#cover-save").click()),
+  ]);
+  assert.equal(savedCover.suggestedFilename(),"cover.webp");
+  assert.equal((await readFile(await savedCover.path())).subarray(8,12).toString("ascii"),"WEBP");
   await x.goto("https://x.com/compose/articles/edit/987654339");
   await x.locator('[data-testid="composer"]').waitFor();
   await x.evaluate(() => {
@@ -1037,6 +1060,7 @@ try {
   await panel.evaluate(() => document.querySelector("#cover-send").click());
   await panel.waitForFunction(() => !document.querySelector("#cover-send").disabled,null,{timeout:6000});
   assert.equal(await x.locator("section img").evaluate(img => img.naturalWidth / img.naturalHeight), 2.5);
+  assert.equal(await x.locator("section input[type=file]").evaluate(input => input.files[0].type),"image/webp");
   assert.equal(await x.locator('[data-testid="composer"]').innerText().then(s=>s.trim()),"只有正文");
   await panel.evaluate(() => document.querySelector("#auto-cover").click());
   await x.goto("https://x.com/compose/articles/edit/987654340");

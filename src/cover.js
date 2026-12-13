@@ -1,3 +1,5 @@
+import { download as downloadFile } from "./media-tools.js";
+
 const $ = (id) => document.getElementById(id);
 
 export function coverManager({ getArticle, imageData, save }) {
@@ -16,8 +18,7 @@ export function coverManager({ getArticle, imageData, save }) {
       Number($("cover-scale").value);
     const w = image.width * scale,
       h = image.height * scale;
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
     ctx.drawImage(
       image,
       ((canvas.width - w) * $("cover-x").value) / 100,
@@ -26,7 +27,7 @@ export function coverManager({ getArticle, imageData, save }) {
       h,
     );
   };
-  async function select(src) {
+  async function select(src, svg = false) {
     const current = ++sequence;
     image = null;
     canvas.hidden = $("crop-controls").hidden = true;
@@ -36,15 +37,20 @@ export function coverManager({ getArticle, imageData, save }) {
     try {
       await next.decode();
       if (sequence !== current) return;
+      if (!next.naturalWidth || !next.naturalHeight) throw new Error("无效图片尺寸");
       image = next;
       $("cover-scale").value = 1;
       $("cover-x").value = $("cover-y").value = 50;
       canvas.hidden = $("crop-controls").hidden = false;
-      $("crop-note").textContent = "保存后将优先使用此裁剪图。";
       crop();
+      $("crop-note").textContent = svg
+        ? "保存时优先转为 WebP，保留透明背景。"
+        : "保存后将优先使用此裁剪图。";
     } catch {
-      if (sequence === current)
-        $("crop-note").textContent = "无法解码封面，请选择其他图片。";
+      if (sequence !== current) return;
+      image = null;
+      canvas.hidden = $("crop-controls").hidden = true;
+      $("crop-note").textContent = "无法解码封面，请选择其他图片。";
     }
   }
   function currentCover() {
@@ -64,10 +70,9 @@ export function coverManager({ getArticle, imageData, save }) {
     const ctx = frame.getContext("2d");
     const scale = Math.max(frame.width / img.width, frame.height / img.height);
     const w = img.width * scale, h = img.height * scale;
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, frame.width, frame.height);
+
     ctx.drawImage(img, (frame.width - w) / 2, (frame.height - h) / 2, w, h);
-    return frame.toDataURL("image/jpeg", 0.9);
+    return frame.toDataURL("image/webp", 0.95);
   }
   function render() {
     const src = currentCover();
@@ -89,6 +94,17 @@ export function coverManager({ getArticle, imageData, save }) {
         ? "已识别 cover，等待加载。可选择文章所在文件夹。"
         : "可从正文选图或上传本地图片。";
   }
+  // front matter 的 SVG 可能也被正文引用，只在导出封面时转换，保持正文素材不变。
+  $("cover-save").onclick = async event => {
+    if (override != null || !/\.svg(?:[?#]|$)/i.test(getArticle()?.cover || "")) return;
+    event.preventDefault();
+    try {
+      const data = await uploadData();
+      downloadFile(data, data.startsWith("data:image/webp;") ? "cover.webp" : "cover.png");
+    } catch {
+      $("cover-note").textContent = "封面转换失败，请重新选择图片。";
+    }
+  };
   $("cover-open").onclick = () => {
     choices = [];
     const menu = $("cover-select");
@@ -99,7 +115,7 @@ export function coverManager({ getArticle, imageData, save }) {
       menu.add(new Option(img.alt || "图片", String(choices.length)));
       choices.push(data);
     }
-    $("crop-note").textContent = "仅列出已加载的图片。";
+    $("crop-note").textContent = "可选已加载的正文图片，或上传 PNG、JPEG、WebP、SVG。";
     dialog.showModal();
     select(currentCover());
   };
@@ -113,16 +129,17 @@ export function coverManager({ getArticle, imageData, save }) {
     const file = e.target.files[0];
     if (!file) return;
     e.target.value = "";
-    if (
-      file.size > 15 * 1024 * 1024 ||
-      !/^image\/(png|jpeg|webp)$/.test(file.type)
-    ) {
-      $("crop-note").textContent = "请选择 15 MB 以内的 PNG、JPEG 或 WebP。";
+    const svg = file.type === "image/svg+xml" ||
+      ((!file.type || file.type === "application/octet-stream") && /\.svg$/i.test(file.name));
+    if (file.size > 15 * 1024 * 1024 || (!svg && !/^image\/(png|jpeg|webp)$/.test(file.type))) {
+      await select("");
+      $("crop-note").textContent = "请选择 15 MB 以内的 PNG、JPEG、WebP 或 SVG。";
       return;
     }
-    const url = URL.createObjectURL(file);
+    // 只使用浏览器图片解码器，SVG 不插入扩展页面的 DOM。
+    const url = URL.createObjectURL(svg ? file.slice(0, file.size, "image/svg+xml") : file);
     try {
-      await select(url);
+      await select(url, svg);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -130,7 +147,7 @@ export function coverManager({ getArticle, imageData, save }) {
   $("crop-controls").oninput = crop;
   $("cover-apply").onclick = () => {
     if (!image) return;
-    override = canvas.toDataURL("image/jpeg", 0.9);
+    override = canvas.toDataURL("image/webp", 0.95);
     dialog.close();
     render();
     save();

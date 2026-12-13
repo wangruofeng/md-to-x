@@ -218,7 +218,7 @@
           <label class="table-option cover-option">自动上传封面<input id="auto-cover" type="checkbox" role="switch" checked></label>
           <img id="cover-thumb" alt="封面预览" hidden>
           <div id="cover-note" class="small muted"></div>
-          <div class="pub-row"><button id="cover-send" class="button outline" hidden>单独上传封面</button><a id="cover-save" download="cover.jpg" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
+          <div class="pub-row"><button id="cover-send" class="button outline" hidden>单独上传封面</button><a id="cover-save" download="cover.webp" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
         </section>
         <button id="choose-folder" class="button outline wide">
           <span data-icon="folder"></span>选择素材文件夹
@@ -325,7 +325,7 @@
       <form method="dialog" class="dialog-heading"><h2>文章封面</h2>
         <button class="icon-button" aria-label="关闭封面"><span data-icon="close"></span></button>
       </form>
-      <input id="cover-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <input id="cover-upload" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg" hidden>
       <button class="button outline wide" id="pick-cover">上传本地图片</button>
       <select id="cover-select" aria-label="从正文选择封面"></select>
       <canvas id="cover-canvas" width="1600" height="900" hidden></canvas>
