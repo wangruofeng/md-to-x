@@ -75,6 +75,10 @@ try {
 
   await panel.locator("#preview-view").click();
   await panel.locator("#preview strong").waitFor();
+  assert.match(initialSource, /\| 环节 \| 主要任务 \| 用时 \|/);
+  assert.equal(await panel.locator("#preview table tbody tr").count(), 4);
+  assert.equal(await panel.locator("#preview table td").last().textContent(), "45 分钟");
+  assert.match(await panel.locator("#stats").textContent(), /1 表格/);
   let remoteRequests = 0;
   await context.route("https://images.example.com/**", (route) => {
     remoteRequests++;
