@@ -1,6 +1,6 @@
 {
   "name": "md-to-x",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "private": true,
   "type": "module",
   "description": "在 Chrome 侧边栏将 Markdown 导入 X 长文草稿",

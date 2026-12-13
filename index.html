@@ -28,7 +28,7 @@
           写作
         </button>
         <button class="tab" data-tab="assets">
-          图片<span id="asset-count" class="badge">0</span>
+          素材<span id="asset-count" class="badge">0</span>
         </button>
         <button class="tab" data-tab="drafts">
           草稿<span id="draft-count" class="badge">0</span>
@@ -52,20 +52,20 @@
         <div class="toolbar" aria-label="Markdown 格式工具">
           <div class="format-tools">
             <button
-              class="icon-button bold"
+              class="icon-button"
               data-format="bold"
               aria-label="加粗"
               title="加粗 (⌘/Ctrl+B)"
             >
-              B
+              <span data-icon="bold"></span>
             </button>
             <button
-              class="icon-button italic"
+              class="icon-button"
               data-format="italic"
               aria-label="斜体"
               title="斜体 (⌘/Ctrl+I)"
             >
-              I
+              <span data-icon="italic"></span>
             </button>
             <button
               class="icon-button"
@@ -73,7 +73,7 @@
               aria-label="插入标题"
               title="标题"
             >
-              H<span class="sub">2</span>
+              <span data-icon="heading"></span>
             </button>
             <button
               class="icon-button"
@@ -81,7 +81,7 @@
               aria-label="插入副标题"
               title="副标题"
             >
-              H<span class="sub">3</span>
+              <span data-icon="subheading"></span>
             </button>
             <button
               class="icon-button"
@@ -137,10 +137,10 @@
               id="source-view"
               class="selected"
               aria-pressed="true"
-              title="Markdown 源码"
+              aria-label="Markdown 源码" title="Markdown 源码"
             >
-              <span data-icon="code"></span></button
-            ><button id="preview-view" aria-pressed="false" title="文章预览">
+              <span data-icon="markdown"></span></button
+            ><button id="preview-view" aria-pressed="false" aria-label="文章预览" title="文章预览">
               <span data-icon="eye"></span>
             </button>
           </div>
@@ -156,7 +156,7 @@
               <span data-icon="upload"></span>选择 Markdown 文件
             </button>
             <button id="sample" class="text-button">
-              先试一篇示例 <span aria-hidden="true">↗</span>
+              先试一篇示例 <span data-icon="sample"></span>
             </button>
             <div class="welcome-note">
               <span data-icon="lock"></span>本地保存 · 无需额外账号
@@ -199,12 +199,18 @@
       <section id="assets" class="secondary-panel" hidden>
         <div class="section-heading">
           <span class="eyebrow">ARTICLE ASSETS</span>
-          <h2>文章里的图片</h2>
+          <h2>文章里的图片和视频</h2>
           <p>
             选择文章所在文件夹，自动匹配 Markdown
             中的相对路径。仅访问你选择的文件。
           </p>
         </div>
+        <section class="cover-box">
+          <div class="pub-row"><strong>文章封面</strong><button id="cover-open" class="text-button small">设置封面</button></div>
+          <img id="cover-thumb" alt="封面预览" hidden>
+          <div id="cover-note" class="small muted"></div>
+          <div class="pub-row"><a id="cover-save" download="cover.jpg" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
+        </section>
         <button id="choose-folder" class="button outline wide">
           <span data-icon="folder"></span>选择图片文件夹
         </button>
@@ -214,6 +220,7 @@
         <div class="asset-heading">
           <span id="image-summary">0 张图片</span>
         </div>
+        <button id="retry-assets" class="text-button small" hidden>重试未加载的网络素材</button>
         <div id="image-list" class="image-list"></div>
       </section>
 
@@ -229,6 +236,15 @@
       </section>
 
       <footer class="bottom-bar">
+        <div class="pub-row pub-nav">
+          <button id="preflight" class="text-button small">发布前检查</button>
+          <button id="records" class="text-button small">写入记录</button>
+          <button id="backups" class="text-button small">备份</button>
+          <button id="report" class="text-button small" hidden>查看报告</button>
+          <button id="resume" class="text-button small" hidden>检查并继续</button>
+          <button id="new-draft" class="text-button small" hidden>新建草稿</button>
+          <button id="stop" class="text-button small" hidden>停止写入</button>
+        </div>
         <div class="editor-connection">
           <div>
             <span id="connection-dot" class="status-dot"></span
@@ -256,7 +272,7 @@
           hidden
         ></progress>
         <div class="footer-actions">
-          <span id="stats" class="stats">0 字符 · 0 图</span>
+          <span id="stats" class="stats">0 字符 · 0 图片 · 0 视频 · 0 表格</span>
           <div>
             <button id="save-draft" class="button quiet">存草稿</button
             ><button id="write" class="button primary">
@@ -273,11 +289,41 @@
       hidden
     />
     <input id="folder-input" type="file" webkitdirectory multiple hidden />
+    <dialog id="pub-dialog" aria-labelledby="pub-title">
+      <form method="dialog" class="dialog-heading"><h2 id="pub-title"></h2>
+        <button aria-label="关闭面板" class="icon-button" autofocus><span data-icon="close"></span></button>
+      </form>
+      <div id="pub-body"></div>
+    </dialog>
+    <dialog id="cover-dialog" aria-label="设置文章封面">
+      <form method="dialog" class="dialog-heading"><h2>文章封面</h2>
+        <button class="icon-button" aria-label="关闭封面"><span data-icon="close"></span></button>
+      </form>
+      <input id="cover-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <button class="button outline wide" id="pick-cover">上传本地图片</button>
+      <select id="cover-select" aria-label="从正文选择封面"></select>
+      <canvas id="cover-canvas" width="1600" height="900" hidden></canvas>
+      <div id="crop-controls" hidden>
+        <label>比例<select id="cover-ratio"><option value="1.77777778">16:9</option><option value="2.5">5:2</option><option value="2">2:1</option></select></label>
+        <label>缩放<input type="range" id="cover-scale" min="1" max="3" step=".01" value="1"></label>
+        <label>水平<input type="range" id="cover-x" value="50"></label>
+        <label>垂直<input type="range" id="cover-y" value="50"></label>
+        <button class="button primary wide" id="cover-apply">保存裁剪</button>
+      </div>
+      <p id="crop-note" role="status"></p>
+    </dialog>
+    <dialog id="asset-dialog" aria-labelledby="asset-title">
+      <form method="dialog" class="dialog-heading">
+        <h2 id="asset-title"></h2>
+        <button class="icon-button" aria-label="关闭预览" autofocus><span data-icon="close"></span></button>
+      </form>
+      <div id="asset-full"></div>
+    </dialog>
     <dialog id="help-dialog">
       <form method="dialog">
         <div class="dialog-heading">
           <h2>从 Markdown 到 X 长文</h2>
-          <button class="icon-button" aria-label="关闭说明">×</button>
+          <button class="icon-button" aria-label="关闭说明"><span data-icon="close"></span></button>
         </div>
         <ol>
           <li>导入 Markdown 文件，也可以直接粘贴正文。</li>
@@ -286,7 +332,7 @@
           <li>点击「写入 X」，等待图片和正文导入，再到 X 检查和发布。</li>
         </ol>
         <p>
-          插件只写入空白草稿，避免覆盖已有内容。X 账号需要具备长文创作权限。
+          草稿已有内容时，插件会先询问是否覆盖。X 账号需要具备长文创作权限。
         </p>
         <p>
           表格按 X 原生 Markdown

@@ -1,5 +1,5 @@
-import { articleBody } from "./editor-body.js";
-import { inspectEditor, writeArticle } from "./x-adapter.js";
+import { articleBody, articleNodes } from "./editor-body.js";
+import { checkNative, inspectEditor, writeArticle } from "./x-adapter.js";
 function celebrate() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const body = articleBody(document);
@@ -73,13 +73,80 @@ async function receiveArticle(message, options) {
   return writeArticle(payload, options);
 }
 
+async function nativeTable(request) {
+  const result = await chrome.runtime.sendMessage({
+    type: "MDX_NATIVE_TABLE",
+    request,
+  });
+  if (result?.error) throw new Error(result.error);
+  if (!result) throw new Error("X 原生接口未响应");
+  return result;
+}
+
 if (!globalThis.__mdToX) {
   globalThis.__mdToX = true;
   let busy = false;
+  let inspectedDraft, interrupted, activeTransfer;
+  let stop = false;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (message.type === "MDX_STOP") {
+      if (busy && activeTransfer && activeTransfer === message.transferId)
+        stop = true;
+      reply({ stopped: stop });
+      return;
+    }
+    if (message.type === "MDX_BACKUP") {
+      const { title, body } = articleNodes(document);
+      if (
+        !inspectedDraft ||
+        message.revision !== inspectedDraft.revision ||
+        location.href !== inspectedDraft.url ||
+        body?.innerHTML !== inspectedDraft.html ||
+        title?.value !== inspectedDraft.title
+      ) {
+        reply({ error: "草稿已变化，无法备份，请重新检查" });
+        return;
+      }
+      const backup = {
+        title: title.value,
+        text: body.innerText,
+        links: [...body.querySelectorAll("a[href]")]
+          .map((a) => a.href)
+          .filter((href) => /^https?:/.test(href)),
+        media: body.querySelectorAll("img,video").length,
+        url: location.href,
+        time: Date.now(),
+      };
+      nativeTable({ action: "read" }).then(
+        (data) => {
+          backup.markdown = data.markdown;
+          reply(backup);
+        },
+        () => reply(backup),
+      );
+      return true;
+    }
+    if (message.type === "MDX_DIAGNOSE") {
+      checkNative(nativeTable, message.draftURL).then(reply, (error) =>
+        reply({ error: error.message }),
+      );
+      return true;
+    }
     if (message.type === "MDX_INSPECT") {
-      reply(inspectEditor(document, location.href));
+      const state = inspectEditor(document, location.href);
+      const draftURL = location.href;
+      inspectedDraft = null;
+      if (state.occupied) {
+        const { title, body } = articleNodes(document);
+        inspectedDraft = {
+          revision: crypto.randomUUID(),
+          url: draftURL,
+          title: title.value,
+          html: body.innerHTML,
+        };
+      }
+      reply({ ...state, draftURL, revision: inspectedDraft?.revision });
       return;
     }
     if (message.type !== "MDX_WRITE") return;
@@ -87,32 +154,88 @@ if (!globalThis.__mdToX) {
       reply({ error: "正在写入，请稍候" });
       return;
     }
+    const revision = message.payload.overwriteRevision;
+    if (revision && revision !== inspectedDraft?.revision) {
+      reply({ error: "草稿已变化，请重新确认覆盖" });
+      return;
+    }
+    const resume = message.payload.resumeKey ? interrupted : null;
+    if (
+      message.payload.resumeKey &&
+      (!resume ||
+        resume.key !== message.payload.resumeKey ||
+        resume.signature !== message.payload.signature ||
+        revision)
+    ) {
+      reply({ error: "续写记录已失效，请检查原稿" });
+      return;
+    }
     busy = true;
+    stop = false;
+    activeTransfer = message.transferId;
+    let point = resume,
+      capability,
+      pendingMutation = false;
     receiveArticle(message, {
-      nativeTable: async (request) => {
-        const result = await chrome.runtime.sendMessage({
-          type: "MDX_NATIVE_TABLE",
-          request,
-        });
-        if (result?.error) throw new Error(result.error);
-        if (!result) throw new Error("X 表格桥接未响应");
-        return result;
+      resume,
+      stopped: () => stop,
+      beforeMutation: () => {
+        pendingMutation = true;
       },
+      checkpoint: (value) => {
+        point = value;
+        pendingMutation = false;
+      },
+      onCapability: (value) => {
+        capability = value;
+      },
+      overwrite: revision ? inspectedDraft : null,
+      nativeTable,
       onProgress: (progress) =>
         chrome.runtime
-          .sendMessage({ type: "MDX_PROGRESS", ...progress })
+          .sendMessage({
+            type: "MDX_PROGRESS",
+            transferId: message.transferId,
+            ...progress,
+          })
           .catch(() => {}),
     })
       .then(
         (result) => {
           try {
-            if (result.success) celebrate();
+            if (result.success) {
+              inspectedDraft = null;
+              interrupted = null;
+              celebrate();
+            }
           } catch {
             /* Decoration must not turn a successful import into a failure. */
           }
-          reply(result);
+          reply({ ...result, capability });
         },
-        (error) => reply({ error: error.message }),
+        (error) => {
+          const { title, body } = articleNodes(document);
+          const safe =
+            !pendingMutation &&
+            point &&
+            point.done < message.payload.segments.length &&
+            point.url === location.href &&
+            title?.value === point.title &&
+            body?.innerHTML === point.html &&
+            message.payload.signature;
+          if (safe)
+            interrupted = {
+              ...point,
+              key: crypto.randomUUID(),
+              signature: message.payload.signature,
+            };
+          reply({
+            error: error.message,
+            done: point?.done,
+            capability,
+            resumeKey: safe ? interrupted.key : null,
+          });
+        },
       )
       .finally(() => {
         busy = false;

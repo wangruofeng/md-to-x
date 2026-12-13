@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseArticle } from "../src/article.js";
 import { JSDOM } from "jsdom";
-import { inspectEditor, writeArticle } from "../src/x-adapter.js";
+import { checkNative, inspectEditor, writeArticle } from "../src/x-adapter.js";
 
 const url = "https://x.com/compose/articles/edit/123456";
 function page(body = "") {
@@ -136,4 +137,23 @@ test("优先使用 v0.2.8 的标题框和直接标记的 composer", () => {
     <div data-testid="composer"><div role="textbox" contenteditable="true"></div></div>`,
   );
   assert.equal(inspectEditor(doc, url).occupied, true);
+});
+
+test("原生接口延迟就绪时只重试检测，成功即停止", async () => {
+  const actions = [];
+  const result = await checkNative(async ({ action }) => {
+    actions.push(action);
+    return { ready: actions.length === 2 };
+  }, url);
+  assert.deepEqual(actions, ["check", "check"]);
+  assert.deepEqual(result, { ready: true, attempts: 2 });
+});
+
+test("1800 字符分段不产生尾部空段，封面独立于正文素材", () => {
+  const source = "---\ncover: ./imgs/cover.png\n---\n" + "甲".repeat(1800) + "\n\n结尾\n";
+  const article = parseArticle(source, {document:page()});
+  assert.equal(article.cover,"./imgs/cover.png");
+  assert.equal(article.images.length,0);
+  assert.deepEqual(article.segments.map(s => s.text.length), [1800,2]);
+  assert.equal(parseArticle("---\ncover: javascript:alert(1)\n---\n正文",{document:page()}).cover,"");
 });

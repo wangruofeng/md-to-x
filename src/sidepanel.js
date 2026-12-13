@@ -1,3 +1,12 @@
+import { coverManager } from "./cover.js";
+import {
+  checkPanel,
+  describe,
+  fingerprint,
+  journal,
+  summary,
+} from "./publication.js";
+import { renderIcons } from "./icons.js";
 import { tableImage } from "./table-image.js";
 import { prepareWebP } from "./webp.js";
 import "./sidepanel.css";
@@ -43,6 +52,20 @@ const editValue = () => ({
   end: source.selectionEnd,
 });
 let history = new EditHistory(editValue());
+let recovery = null;
+const cover = coverManager({ getArticle: () => article, imageData, save });
+const log = journal(storage, async (data) => {
+  if (source.value || $("article-title").value) await addDraft();
+  load(data);
+  view(false);
+});
+function referencedFiles() {
+  const list = [...(article?.images || [])];
+  const reference = cover.reference();
+  if (reference && !list.some((i) => i.src === reference))
+    list.push({ src: reference, alt: "封面", coverOnly: true });
+  return list;
+}
 const message = (text, error = false) => {
   $("status-message").hidden = !text;
   $("status-message").textContent = text;
@@ -54,6 +77,7 @@ const snapshot = () => ({
   filename,
   updatedAt: Date.now(),
   history: history.serialize(),
+  coverOverride: cover.snapshot(),
   mediaLinks: [...mediaLinks],
 });
 async function save() {
@@ -75,21 +99,91 @@ function imageData(src) {
   if (/^data:image\/webp;base64,/i.test(src)) return assets.get(src);
   return assets.get(src) || (src.startsWith("data:") ? src : "");
 }
+function assetKind(src) {
+  return imageData(src)?.startsWith("data:video/mp4;") ? "video" : "image";
+}
+
+const assetDialog = $("asset-dialog");
+assetDialog.onclose = () => $("asset-full").replaceChildren();
+
+function previewAsset(src, label, video) {
+  $("asset-title").textContent = label;
+  const media = document.createElement(video ? "video" : "img");
+  if (video) {
+    media.controls = true;
+    media.playsInline = true;
+    media.loop = true;
+  } else media.alt = label;
+  media.onerror = () => {
+    if (media.isConnected)
+      $("asset-full").textContent = "预览失败，请重新加载素材。";
+  };
+  media.src = src;
+  $("asset-full").replaceChildren(media);
+  assetDialog.showModal();
+}
+
 function imageState() {
   $("image-list").replaceChildren();
-  for (const img of article?.images || []) {
-    const row = document.createElement("div");
-    row.className = "image-item";
-    const text = document.createElement("p");
-    text.textContent = `${imageData(img.src) ? "✓" : "○"} ${img.alt || img.src}`;
-    row.append(text);
+  for (const [index, img] of article.images.entries()) {
+    const src = imageData(img.src);
+    const video = assetKind(img.src) === "video";
+    const kind = video ? "视频" : "图片";
+    const label = img.alt || `${kind} ${index + 1}`;
+    const row = document.createElement("button");
+    row.className = "image-row";
+    const retryable =
+      !src &&
+      /^https?:/i.test(img.src) &&
+      remoteAttempts.has(img.src) &&
+      !remoteLoads.has(img.src);
+    row.disabled = (!src && !retryable) || busy;
+    row.innerHTML =
+      '<span class="thumbnail"></span><span class="image-info"><strong></strong><small></small></span><span class="image-state"></span>';
+    row.querySelector("strong").textContent = label;
+    row.querySelector("small").textContent =
+      `${kind} · ${img.src.startsWith("data:") ? "内嵌素材" : img.src.split(/[?#]/)[0].split("/").pop()}`;
+    const state = row.querySelector(".image-state");
+    state.textContent = src ? "预览" : retryable ? "重试" : "待加载";
+    if (retryable)
+      row.onclick = async () => {
+        row.disabled = true;
+        state.textContent = "加载中";
+        try {
+          await prepareRemoteImages(true, img.src);
+          message("已重新加载素材");
+        } catch (error) {
+          message(error.message, true);
+        }
+      };
+    if (src) {
+      const thumb = document.createElement(video ? "video" : "img");
+      if (video) {
+        thumb.muted = true;
+        thumb.preload = "metadata";
+      } else {
+        thumb.alt = "";
+        thumb.loading = "lazy";
+      }
+      thumb.src = src;
+      row.querySelector(".thumbnail").append(thumb);
+      row.setAttribute("aria-haspopup", "dialog");
+      row.onclick = () => previewAsset(src, label, video);
+    }
     $("image-list").append(row);
   }
+  const videos = article.images.filter(
+    (img) => assetKind(img.src) === "video",
+  ).length;
+  const images = article.images.length - videos;
+  const ready = article.images.filter((img) => imageData(img.src)).length;
   $("image-summary").textContent =
-    `${article?.images.length || 0} 张图片 · ${article?.images.filter((i) => imageData(i.src)).length || 0} 张就绪`;
+    `图片 ${images} · 视频 ${videos} · 已就绪 ${ready}/${article.images.length}`;
+  $("stats").textContent =
+    `${article.stats.characters} 字符 · ${images} 图片 · ${videos} 视频 · ${article.stats.tables} 表格`;
 }
 function mediaSummary(media) {
-  const linked = media.filter(item => item.href).length;
+  const linked = media.filter((item) => item.href).length;
   return `${media.length} 个音视频无法内嵌，${linked} 个转为链接，${media.length - linked} 个缺少链接`;
 }
 
@@ -98,13 +192,14 @@ function renderMedia(media) {
   list.replaceChildren();
   for (const item of media) {
     const row = document.createElement("label");
-    row.textContent = item.kind + " · " + (item.src || item.label).slice(0, 100);
+    row.textContent =
+      item.kind + " · " + (item.src || item.label).slice(0, 100);
     if (item.editable) {
       const input = document.createElement("input");
       input.type = "url";
       input.placeholder = "填入 https:// 地址后按回车应用";
       input.value = mediaLinks.get(item.src) || "";
-      input.onkeydown = event => {
+      input.onkeydown = (event) => {
         if (event.key === "Enter") input.blur();
       };
       input.onchange = () => {
@@ -122,7 +217,8 @@ function renderMedia(media) {
 }
 
 function render() {
-  $("clear-content").disabled = busy || !(source.value || $("article-title").value);
+  $("clear-content").disabled =
+    busy || !(source.value || $("article-title").value);
   try {
     article = parseArticle(source.value, {
       document,
@@ -135,8 +231,6 @@ function render() {
     $("welcome").hidden = !!source.value;
     $("document").hidden = !source.value;
     $("filename").textContent = filename;
-    $("stats").textContent =
-      `${article.stats.characters} 字符 · ${article.images.length} 图 · ${article.stats.tables} 表格`;
     $("asset-count").textContent = article.images.length;
     const template = document.createElement("template");
     template.innerHTML = article.html;
@@ -152,11 +246,15 @@ function render() {
         img.replaceWith(video);
       } else if (asset) img.src = asset;
       else if (/^https?:\/\//i.test(src)) {
-        img.referrerPolicy = "no-referrer";
+        // 复用素材加载结果，避免预览和转换各发一次请求。
+        if (!img.closest("table")) {
+          img.removeAttribute("src");
+          img.alt = (img.alt || "图片") + " · 等待加载";
+        } else img.referrerPolicy = "no-referrer";
       } else if (!src.startsWith("data:")) {
         const placeholder = document.createElement("p");
         placeholder.className = "image-placeholder";
-        placeholder.textContent = `▧ ${img.alt || "图片"} · 请在「图片」中加载`;
+        placeholder.textContent = `▧ ${img.alt || "图片"} · 请在「素材」中加载`;
         img.replaceWith(placeholder);
       }
     });
@@ -174,6 +272,10 @@ function render() {
       }),
     );
     imageState();
+    cover.render();
+    $("retry-assets").hidden = !referencedFiles().some(
+      (i) => /^https?:/i.test(i.src) && !imageData(i.src),
+    );
     queueMicrotask(() =>
       prepareRemoteImages().catch((e) =>
         message(`图片未全部加载：${e.message}`, true),
@@ -188,6 +290,11 @@ function render() {
   }
 }
 function load(data) {
+  $("image-progress").hidden = true;
+  assetDialog.close();
+  cover.load(data.coverOverride);
+  recovery = null;
+  $("new-draft").hidden = $("resume").hidden = $("report").hidden = true;
   clearTimeout(timer);
   documentGeneration++;
   remoteLoads.clear();
@@ -287,9 +394,11 @@ async function prepareFile(file, path) {
       /\.svg$/i.test(path.split(/[?#]/)[0]));
   if (file.size > MAX_IMAGE_BYTES) throw new Error("图片不能超过 15 MB");
   if (isSvg) file = await svgToWebP(file);
-  else if (file.type === "image/webp" ||
+  else if (
+    file.type === "image/webp" ||
     ((!file.type || file.type === "application/octet-stream") &&
-      /\.webp$/i.test(path.split(/[?#]/)[0])))
+      /\.webp$/i.test(path.split(/[?#]/)[0]))
+  )
     return readData(await prepareWebP(file, MAX_IMAGE_BYTES));
   if (
     !/^image\/(png|jpeg|webp|gif)$/.test(file.type) ||
@@ -367,16 +476,17 @@ async function openDraft(tabId) {
   }
 }
 
-async function editor() {
+async function editor(allowNew = true) {
   if (!extension) throw new Error("请先在 Chrome 加载 dist 文件夹中的扩展");
   const [active] = await chrome.tabs.query({
     active: true,
     lastFocusedWindow: true,
   });
-  if (/^https:\/\/x\.com\/compose\/articles\/?(?:[?#]|$)/.test(active?.url))
+  if (/^https:\/\/x\.com\/compose\/articles\/?(?:[?#]|$)/.test(active?.url)) {
+    if (!allowNew) throw new Error("请先打开目标草稿。检查不会自动新建文章。");
     await openDraft(active.id);
-  else if (!active?.url?.startsWith("https://x.com/compose/articles/edit/"))
-    throw new Error("请在当前标签页打开 X 文章的空白草稿");
+  } else if (!active?.url?.startsWith("https://x.com/compose/articles/edit/"))
+    throw new Error("请在当前标签页打开 X 文章草稿");
   await chrome.scripting.executeScript({
     target: { tabId: active.id },
     files: ["content.js"],
@@ -425,6 +535,7 @@ $("sample").onclick = () =>
 > 好的工具，让表达更轻松。`,
   });
 source.oninput = () => {
+  $("image-progress").hidden = true;
   render();
   history.record(editValue());
   $("save-state").textContent = "正在保存…";
@@ -529,7 +640,13 @@ document.addEventListener("keydown", (e) => {
   save();
 });
 $("clear-content").onclick = () => {
-  if (busy || !confirm("清空当前标题、正文和图片？此操作无法撤销。已保存的草稿和 X 上的文章会保留。")) return;
+  if (
+    busy ||
+    !confirm(
+      "清空当前标题、正文和图片？此操作无法撤销。已保存的草稿和 X 上的文章会保留。",
+    )
+  )
+    return;
   $("file-input").value = "";
   $("folder-input").value = "";
   $("image-progress").hidden = true;
@@ -551,7 +668,7 @@ $("folder-input").onchange = async (e) => {
   const selectedFiles = [...e.target.files];
   files = selectedFiles;
   try {
-    for (const image of article?.images || []) {
+    for (const image of referencedFiles()) {
       if (/^(https?:|data:)/.test(image.src)) continue;
       const file = resolveLocalImage(image.src, selectedFiles);
       if (!file) continue;
@@ -563,14 +680,20 @@ $("folder-input").onchange = async (e) => {
       `已选择 ${files.length} 个文件；仅载入文章引用的图片`;
     render();
   } catch (e) {
-    if (files === selectedFiles) message(e.message, true);
+    if (files === selectedFiles) {
+      render();
+      message(e.message, true);
+    }
   }
 };
-async function prepareRemoteImages(retry = false) {
+async function prepareRemoteImages(retry = false, only = null) {
   const generation = documentGeneration;
   const images =
-    article?.images.filter(
-      (i) => /^(https?:|data:image\/webp;base64,)/i.test(i.src) && !assets.has(i.src),
+    referencedFiles().filter(
+      (i) =>
+        (!only || i.src === only) &&
+        /^(https?:|data:image\/webp;base64,)/i.test(i.src) &&
+        !assets.has(i.src),
     ) || [];
   const results = await Promise.allSettled(
     images.map((img) => {
@@ -602,7 +725,8 @@ async function prepareRemoteImages(retry = false) {
         }
         const dataURL = await prepareFile(
           new Blob(chunks, {
-            type: response.headers.get("content-type")?.split(";")[0].trim() || "",
+            type:
+              response.headers.get("content-type")?.split(";")[0].trim() || "",
           }),
           img.src,
         );
@@ -619,40 +743,104 @@ async function prepareRemoteImages(retry = false) {
   );
   if (generation !== documentGeneration) return;
   if (images.some((i) => assets.has(i.src))) render();
-  const failure = results.find((r) => r.status === "rejected");
-  if (failure) throw failure.reason;
+  else if (article && results.some((r) => r.status === "rejected"))
+    imageState();
+  const index = results.findIndex(
+    (r, i) => r.status === "rejected" && !images[i].coverOnly,
+  );
+  if (index >= 0)
+    throw new Error(
+      `${images[index].alt || "素材"} · ${results[index].reason.message}`,
+    );
+}
+function diagnosticText(result) {
+  return `原生接口检测 ${result.attempts} 次 · ${result.ready ? "表格和代码块接口就绪" : result.reason || "未找到兼容的编辑器接口"}`;
 }
 $("check-editor").onclick = async () => {
+  $("check-editor").disabled = true;
+  $("write").disabled = true;
+  $("connection-dot").classList.remove("connected");
+  message("正在检测 X 编辑器和原生接口…");
   try {
     const result = await editor();
     $("connection-text").textContent = result.occupied
-      ? "已连接 · 请新建空白草稿"
+      ? "已连接 · 草稿已有内容"
       : "已连接 · 空白草稿就绪";
     $("connection-dot").classList.add("connected");
-    message("");
+    const report = await chrome.tabs.sendMessage(result.id, {
+      type: "MDX_DIAGNOSE",
+      draftURL: result.draftURL,
+    });
+    message(report.error || diagnosticText(report), !report.ready);
   } catch (e) {
     message(e.message, true);
+    $("connection-dot").classList.remove("connected");
     $("connection-text").textContent = "尚未连接 X 编辑器";
+  } finally {
+    $("check-editor").disabled = busy;
+    $("write").disabled = busy || !article || !source.value;
   }
 };
 // 每张图片最多 15 MiB。单独响应图片请求，避免整篇 Base64 超过 Chrome 的消息上限。
-async function transferArticle(tabId, payload) {
+// 表格转 PNG 和原文回退都保持段落顺序，按转换前的类型统计。
+function importProgress(kinds, tableLabel) {
+  const labels = { image: "图片", video: "视频", table: tableLabel };
+  const totals = { image: 0, video: 0, table: 0 };
+  const done = { ...totals };
+  for (const kind of kinds) if (kind) totals[kind]++;
+  const visible = Object.keys(labels).filter((kind) => totals[kind]);
+  let cursor = 0;
+  return (count) => {
+    while (cursor < count && cursor < kinds.length) {
+      const kind = kinds[cursor++];
+      if (kind) done[kind]++;
+    }
+    const line = $("image-progress");
+    line.hidden = !visible.length;
+    line.textContent = visible
+      .map((kind) => `${labels[kind]} ${done[kind]}/${totals[kind]}`)
+      .join(" · ");
+  };
+}
+
+async function transferArticle(tabId, payload, update) {
   const transferId = crypto.randomUUID();
   const segments = payload.segments.map((segment) =>
     segment.type === "image" ? { type: "image" } : segment,
   );
   function provideImage(request, sender, reply) {
     if (
+      request.type === "MDX_PROGRESS" &&
+      request.transferId === transferId &&
+      sender.tab?.id === tabId
+    ) {
+      $("progress").value = (request.done / request.total) * 100;
+      update(request.done);
+      return;
+    }
+    if (
       request.type !== "MDX_GET_IMAGE" ||
       request.transferId !== transferId ||
       sender.id !== chrome.runtime.id ||
       sender.tab?.id !== tabId ||
       sender.frameId !== 0
-    ) return;
+    )
+      return;
     const segment = payload.segments[request.index];
     if (segment?.type === "image") reply(segment.dataURL);
   }
   chrome.runtime.onMessage.addListener(provideImage);
+  $("stop").hidden = false;
+  $("stop").disabled = false;
+  $("stop").onclick = async () => {
+    $("stop").disabled = true;
+    message("将在当前段落结束后停止…");
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: "MDX_STOP", transferId });
+    } catch {
+      message("无法确认停止状态，请检查 X 草稿", true);
+    }
+  };
   try {
     return await chrome.tabs.sendMessage(tabId, {
       type: "MDX_WRITE",
@@ -660,125 +848,275 @@ async function transferArticle(tabId, payload) {
       payload: { ...payload, segments },
     });
   } finally {
+    $("stop").hidden = true;
     chrome.runtime.onMessage.removeListener(provideImage);
   }
 }
 
-$("write").onclick = async () => {
-  if (busy || !article) return;
-  try {
-    if (article.media.length) {
-      $("checks").open = true;
-      if (!confirm(mediaSummary(article.media) + "。缺少链接的项目仅保留文字提示。继续写入？取消后可展开导入检查填写地址。")) return;
+function publishingError(title) {
+  if (!title.trim() || [...title].length > 100)
+    return "请填写不超过 100 字的标题";
+  if (!article.segments.length) return "正文为空，请先添加内容";
+  if (tableOption.checked) {
+    try {
+      for (const t of $("preview").querySelectorAll("table[data-mdx-table]"))
+        tableImage(t);
+    } catch (e) {
+      return e.message;
     }
-    const generation = documentGeneration;
-    await prepareRemoteImages(true);
+  }
+  return "";
+}
+$("retry-assets").onclick = () =>
+  prepareRemoteImages(true).catch((e) => message(e.message, true));
+$("preflight").onclick = () => {
+  if (!article) return message("请先修复 Markdown 解析错误", true);
+  const title = $("article-title").value;
+  checkPanel({
+    title,
+    info: describe(article, assetKind, imageData, source.value),
+    asImage: tableOption.checked,
+    error: publishingError(title),
+    media: article.media.length ? mediaSummary(article.media) : "",
+    cover: !!cover.currentCover(),
+    write: () => publish(),
+    inspect: async () => {
+      const target = await editor(false);
+      const report = await chrome.tabs.sendMessage(target.id, {
+        type: "MDX_DIAGNOSE",
+        draftURL: target.draftURL,
+      });
+      return (
+        (target.occupied ? "草稿已有内容" : "空白草稿") +
+        " · " +
+        (report.error || diagnosticText(report))
+      );
+    },
+  });
+};
+$("write").onclick = () => publish();
+$("resume").onclick = () => publish(recovery);
+async function publish(previous = null) {
+  if (busy || !article || $("check-editor").disabled) return;
+  busy = true;
+  $("image-progress").hidden = true;
+  const generation = documentGeneration;
+  let entry,
+    info,
+    done = previous?.done || 0;
+  let result;
+  const freeze = (disabled) => {
+    document.querySelectorAll("button,input,textarea,select").forEach((el) => {
+      el.disabled = disabled;
+    });
+    source.disabled = disabled;
+  };
+  freeze(true);
+  try {
+    const title = $("article-title").value.trim();
+    const error = publishingError(title);
+    if (error) throw new Error(error);
+    message("正在检查素材和目标草稿…");
+    try {
+      await prepareRemoteImages(true);
+    } catch (e) {
+      tab("assets");
+      throw e;
+    }
     if (generation !== documentGeneration) return;
+    const asImage = tableOption.checked;
+    info = describe(article, assetKind, imageData, source.value);
+    if (info.missing.length) {
+      tab("assets");
+      throw new Error(
+        "未加载：" +
+          info.missing
+            .map((i) => i.alt || i.src)
+            .join("、")
+            .slice(0, 200),
+      );
+    }
+    const issues = [...info.warnings];
+    if (article.media.length) issues.push(mediaSummary(article.media));
+    if (
+      issues.length &&
+      !previous &&
+      !confirm(issues.join("\n") + "\n继续写入？")
+    ) {
+      message("已取消导入");
+      return;
+    }
     const tables = $("preview").querySelectorAll("table[data-mdx-table]");
     let tableIndex = 0;
     const payload = {
-      title: $("article-title").value,
-      segments: article.segments.map(segment => {
-        if (segment.type === "table" && tableOption.checked) {
+      title,
+      segments: article.segments.map((segment) => {
+        if (segment.type === "table" && asImage)
           return { type: "image", dataURL: tableImage(tables[tableIndex++]) };
-        }
         if (segment.type === "image")
           return { ...segment, dataURL: imageData(segment.src) };
         return segment;
       }),
     };
-    if (payload.segments.some((s) => s.type === "image" && !s.dataURL)) {
-      tab("assets");
-      throw new Error("请先准备全部图片，再写入 X");
-    }
-    const target = await editor();
+    const target = await editor(!previous);
     if (generation !== documentGeneration) return;
-    if (target.occupied) throw new Error("请新建空白草稿，现有内容不会被覆盖");
-    busy = true;
-    document.querySelectorAll("button,input,textarea").forEach((el) => {
-      el.disabled = true;
-    });
-    source.disabled = true;
-    $("article-title").disabled = true;
-    $("import").disabled = true;
-    $("progress").hidden = false;
-    $("progress").value = 0;
-    const imageTotal = payload.segments.filter(
-      (s) => s.type === "image",
-    ).length;
-    $("image-progress").hidden = imageTotal === 0;
-    $("image-progress").textContent = `图片导入：0 / ${imageTotal}`;
-    render();
-    message("正在写入，请保持当前 X 编辑器打开…");
-    const sendArticle = () => transferArticle(target.id, payload);
-    let result = await sendArticle();
-    if (result.needsTextFallback) {
-      if (!confirm("当前 X 编辑器无法插入原生表格或代码块。是否将这些内容按 Markdown 原文导入？取消会保留空白草稿。")) {
-        message("已取消，尚未写入 X 草稿");
+    payload.draftURL = target.draftURL;
+    payload.signature = await fingerprint(payload);
+    if (previous) {
+      if (
+        payload.signature !== previous.signature ||
+        target.id !== previous.tabId
+      )
+        throw new Error("文章、素材或目标已变化，不能续写");
+      payload.resumeKey = previous.resumeKey;
+      payload.compatibleDraft = previous.compatibleDraft;
+    } else if (target.occupied) {
+      if (!target.revision) throw new Error("请刷新 X 编辑页后重试");
+      if (
+        !confirm(
+          "当前 X 草稿已有内容。确认后将备份可读取的文字并覆盖原稿，媒体和排版无法完整恢复。取消可保留原稿并选择新建草稿。",
+        )
+      ) {
+        $("new-draft").hidden = false;
+        message("已取消导入，原草稿已保留");
         return;
       }
-      payload.compatibleDraft = result.draft;
-      result = await sendArticle();
+      await log.backup(target);
+      payload.overwriteRevision = target.revision;
     }
-    if (result.error) throw new Error(result.error);
-    if (imageTotal)
-      $("image-progress").textContent =
-        `图片导入完成：${imageTotal} / ${imageTotal}`;
-    message("已写入 X 草稿，请在 X 检查格式和图片后发布");
+    const mode = info.counts.table
+      ? asImage
+        ? "表格转图片"
+        : "原生表格"
+      : "无表格";
+    entry = {
+      id: crypto.randomUUID(),
+      time: Date.now(),
+      title,
+      url: target.draftURL,
+      version: chrome.runtime.getManifest().version,
+      mode,
+      status: "写入中断或未收到结果，请检查 X 草稿",
+      progress: summary(info.kinds, done),
+      cover: !!cover.currentCover(),
+      tableImages: asImage && !!info.counts.table,
+      images: (info.counts.image || 0) + (asImage ? info.counts.table || 0 : 0),
+      videos: info.counts.video || 0,
+    };
+    await log.record(entry);
+    $("progress").hidden = false;
+    $("progress").value = 0;
+    const kinds = info.kinds.map((k) =>
+      ["video", "image", "table"].includes(k) ? k : null,
+    );
+    let update = importProgress(kinds, asImage ? "表格转图片" : "表格");
+    update(done);
+    message("正在写入，请保持当前 X 编辑器打开…");
+    const send = () =>
+      transferArticle(target.id, payload, (count) => {
+        done = Math.max(done, count);
+        update(done);
+      });
+    result = await send();
+    if (result.needsTextFallback) {
+      const affected = [
+        payload.segments.some((s) => s.type === "table") && "表格",
+        payload.segments.some((s) => s.type === "code") && "代码块",
+      ]
+        .filter(Boolean)
+        .join("和");
+      const detail = diagnosticText(result.capability);
+      if (
+        !confirm(
+          `${detail}。\n无法插入原生${affected}。是否将${affected}按 Markdown 原文导入？取消会保留原草稿。`,
+        )
+      ) {
+        $("image-progress").hidden = true;
+        entry.status = "已取消，尚未写入 X 草稿";
+        entry.detail = detail;
+        message(detail + "。" + entry.status);
+        return;
+      }
+      payload.compatibleDraft = target.draftURL;
+      if (!asImage) update = importProgress(kinds, "表格原文");
+      result = await send();
+    }
+    if (result.capability) entry.detail = diagnosticText(result.capability);
+    if (article.media.length)
+      entry.detail = [entry.detail, mediaSummary(article.media)]
+        .filter(Boolean)
+        .join("\n");
+    if (payload.compatibleDraft && !result.capability?.ready)
+      entry.mode = asImage
+        ? "表格转图片 · 代码块按原文写入"
+        : "原生内容块按 Markdown 原文写入";
+    if (result.error) {
+      done = result.done ?? done;
+      recovery = result.resumeKey
+        ? {
+            tabId: target.id,
+            done,
+            signature: payload.signature,
+            resumeKey: result.resumeKey,
+            compatibleDraft: payload.compatibleDraft,
+          }
+        : null;
+      throw new Error(result.error);
+    }
+    if (!result.success) throw new Error("未收到写入确认，请检查原稿");
+    recovery = null;
+    $("new-draft").hidden = true;
+    done = kinds.length;
+    update(done);
+    entry.audit = result.audit;
+    entry.status = "已写入 X 草稿，云端保存待确认";
+    if (
+      result.audit &&
+      (result.audit.images < entry.images ||
+        result.audit.videos < entry.videos ||
+        result.audit.links < result.audit.expectedLinks)
+    )
+      entry.status += "。媒体或链接数量需复核，请查看报告";
+    message(entry.status + (entry.cover ? "。请手动设置封面" : ""));
   } catch (e) {
-    message(e.message, true);
+    const location =
+      entry && info.labels[done] ? " · 待核对 " + info.labels[done] : "";
+    if (entry) entry.status = e.message + location;
+    message(e.message + location, true);
   } finally {
-    busy = false;
-    document.querySelectorAll("button,input,textarea").forEach((el) => {
-      el.disabled = false;
-    });
-    source.disabled = false;
-    $("article-title").disabled = false;
-    $("import").disabled = false;
-    $("progress").hidden = true;
-    render();
-  }
-};
-if (extension)
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "MDX_PROGRESS" && busy) {
-      $("progress").value = (msg.done / msg.total) * 100;
-      if (msg.imagesTotal) {
-        $("image-progress").hidden = false;
-        $("image-progress").textContent = msg.importingImage
-          ? `正在导入第 ${msg.imagesDone + 1} / ${msg.imagesTotal} 张图片…`
-          : `图片导入：${msg.imagesDone} / ${msg.imagesTotal}`;
+    if (entry) {
+      entry.progress = summary(info.kinds, done);
+      try {
+        await log.record(entry);
+      } catch {
+        message(entry.status + "。记录未保存，请检查本机空间", true);
       }
     }
-  });
+    busy = false;
+    freeze(false);
+    $("progress").hidden = true;
+    $("resume").hidden = !recovery;
+    render();
+  }
+}
+$("new-draft").onclick = async () => {
+  try {
+    const tab = await chrome.tabs.create({
+      url: "https://x.com/compose/articles",
+    });
+    for (let i = 0; i < 40; i++) {
+      if ((await chrome.tabs.get(tab.id)).status === "complete") break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    await openDraft(tab.id);
+    $("new-draft").hidden = true;
+    message("已新建空白草稿，请确认后写入");
+  } catch (e) {
+    message(e.message, true);
+  }
+};
 $("help").onclick = () => $("help-dialog").showModal();
-document.querySelectorAll("[data-icon]").forEach((el) => {
-  el.textContent =
-    {
-      upload: "↥",
-      help: "?",
-      file: "▤",
-      quote: "❞",
-      list: "☷",
-      code: "‹›",
-      eye: "◉",
-      lock: "◇",
-      folder: "▱",
-    }[el.dataset.icon] || "";
-  if (el.dataset.icon === "send")
-    el.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>';
-  if (el.dataset.icon === "ordered-list")
-    el.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h11M10 12h11M10 18h11M3 3h1v5M3 8h3M3 12c0-2 3-2 3 0 0 1-3 3-3 4h3M3 19h2a1 1 0 0 1 0 2H3"/></svg>';
-  if (el.dataset.icon === "link")
-    el.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
-  if (el.dataset.icon === "image")
-    el.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
-  el.setAttribute("aria-hidden", "true");
-});
+renderIcons();
 try {
   const preferences = await storage.get("tableAsImage");
   tableOption.checked = preferences.tableAsImage !== false;

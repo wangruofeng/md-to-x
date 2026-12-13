@@ -108,7 +108,7 @@ try {
   });
   assert.ok(remoteRequests > 0, "预览应自动加载远程图片");
   await panel.waitForFunction(() =>
-    document.querySelector("#image-summary").textContent.includes("1 张就绪"),
+    document.querySelector("#image-summary").textContent.includes("已就绪 1/1"),
   );
   assert.equal(
     await panel.locator("#load-remote").count(),
@@ -167,6 +167,16 @@ try {
   await panel.setViewportSize({ width: 400, height: 850 });
   await panel.locator("#preview-view").click();
   await mkdir("artifacts", { recursive: true });
+  for (const width of [360, 400]) {
+    await panel.setViewportSize({ width, height: 850 });
+    await panel.emulateMedia({ colorScheme: width === 360 ? "dark" : "light" });
+    const buttons = await panel.locator(".format-tools button").evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().top));
+    assert.equal(new Set(buttons).size, 1, "格式按钮应在同一行");
+    assert.equal(await panel.locator('[data-icon] path[d="undefined"]').count(), 0);
+    if (width === 360)
+      await panel.screenshot({ path: "artifacts/sidepanel-dark.png" });
+  }
   await panel.screenshot({ path: "artifacts/sidepanel.png", fullPage: true });
   assert.equal(
     await panel.evaluate(
@@ -417,7 +427,7 @@ try {
   await panel
     .locator("#markdown")
     .fill(
-      `# 进度测试\n\n![本地图](local.svg)\n\n![网络图](https://images.example.com/progress.svg?rev=1)\n\n![动画](motion.webp)\n\n![网络动画](https://images.example.com/motion.webp)\n\n![内嵌动画](data:image/webp;base64,${animation})`,
+      `# 进度测试\n\n![本地图](local.svg)\n\n![网络图](https://images.example.com/progress.svg?rev=1)\n\n![动画](motion.webp)\n\n![网络动画](https://images.example.com/motion.webp)\n\n![内嵌动画](data:image/webp;base64,${animation})\n\n| 类型 | 数量 |\n| --- | --- |\n| 视频 | 3 |`,
     );
   await panel.locator("#folder-input").evaluate(
     (input, { svg, animation }) => {
@@ -435,8 +445,46 @@ try {
     { svg, animation },
   );
   await panel.waitForFunction(() =>
-    document.querySelector("#image-summary").textContent.includes("5 张就绪"),
+    document.querySelector("#image-summary").textContent.includes("已就绪 5/5"),
   );
+  const assetsTab = panel.locator('[data-tab="assets"]');
+  await assetsTab.click();
+  await panel.locator('[data-tab="drafts"]').hover();
+  assert.equal(await panel.locator('[data-tab="drafts"]').evaluate(node =>
+    getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  await panel.screenshot({ path: "artifacts/assets.png" });
+  await panel.locator("#cover-open").click();
+  await panel.locator("#cover-select").selectOption("0");
+  await panel.locator("#cover-canvas").waitFor();
+  await panel.locator("#cover-ratio").selectOption("2");
+  await panel.emulateMedia({colorScheme:"dark"});
+  await panel.setViewportSize({width:340,height:720});
+  await panel.screenshot({path:"artifacts/cover-dark.png"});
+  assert.ok(await panel.locator("#cover-dialog").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await panel.emulateMedia({colorScheme:"light"});
+  await panel.setViewportSize({width:400,height:850});
+  await panel.screenshot({path:"artifacts/cover-crop.png"});
+  await panel.locator("#cover-apply").click();
+  assert.equal(await panel.locator("#cover-thumb").evaluate(async img => {
+    await img.decode();
+    return img.naturalWidth / img.naturalHeight;
+  }),2);
+  assert.match(await panel.locator("#cover-save").getAttribute("href"), /^data:image\/jpeg/);
+  assert.equal(await panel.locator("#asset-count").textContent(), "5");
+  await panel.locator(".image-row").first().click();
+  await panel.locator("#asset-full img").evaluate(img => img.decode());
+  await panel.keyboard.press("Escape");
+  await panel.locator(".image-row").nth(2).click();
+  await panel.locator("#asset-full video[controls]").waitFor();
+  await panel.getByRole("button", { name: "关闭预览" }).click();
+  await panel.waitForFunction(() => !document.querySelector("#asset-full video"));
+  await panel.locator('[data-tab="writing"]').click();
+  await panel.evaluate(() => {
+    const line = document.querySelector("#image-progress");
+    window.mediaProgress = [];
+    new MutationObserver(() => window.mediaProgress.push(line.textContent))
+      .observe(line, { childList: true });
+  });
   await x.evaluate(() => {
     window.celebrated = false;
     new MutationObserver(() => {
@@ -459,8 +507,17 @@ try {
   );
   assert.equal(
     await panel.locator("#image-progress").textContent(),
-    "图片导入完成：5 / 5",
+    "图片 2/2 · 视频 3/3 · 表格转图片 1/1",
   );
+  assert.ok(await panel.evaluate(() =>
+    window.mediaProgress.includes("图片 2/2 · 视频 1/3 · 表格转图片 0/1")),
+    "图片完成后应独立更新视频进度");
+  assert.match(await panel.locator("#stats").textContent(), /2 图片 · 3 视频 · 1 表格/);
+  await panel.locator("#report").click();
+  assert.match(await panel.locator("#pub-body").innerText(), /视频 3\/3/);
+  assert.match(await panel.locator("#pub-body").innerText(), /封面/);
+  await panel.screenshot({path:"artifacts/report.png"});
+  await panel.keyboard.press("Escape");
   const videos = x.locator('[data-testid="composer"] video[data-file-type="video/mp4"]');
   assert.equal(await videos.count(), 3);
   for (const video of await videos.all()) {
@@ -506,10 +563,13 @@ try {
   await x.evaluate(() => {
     window.celebrated = false;
   });
+  const originalBody = await x.locator('[data-testid="composer"]').innerHTML();
+  panel.once("dialog", dialog => dialog.dismiss());
   await panel.evaluate(() => document.querySelector("#write").click());
   await panel.waitForFunction(() =>
-    document.querySelector("#status-message").textContent.includes("空白草稿"),
+    document.querySelector("#status-message").textContent.includes("已取消导入"),
   );
+  assert.equal(await x.locator('[data-testid="composer"]').innerHTML(), originalBody);
   assert.equal(await x.evaluate(() => window.celebrated), false);
 
   await x.goto("https://x.com/compose/articles/edit/987654328");
@@ -597,6 +657,7 @@ try {
   await panel.waitForFunction(() =>
     document.querySelector("#connection-text").textContent.includes("空白草稿就绪"),
   );
+  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("接口就绪"));
   const tableOption = panel.locator("#table-as-image");
   assert.equal(await tableOption.isChecked(), true);
   await panel.locator("#source-view").click();
@@ -609,6 +670,7 @@ try {
     return img.naturalWidth;
   }), 1200);
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
+  assert.equal(await panel.locator("#image-progress").textContent(), "表格转图片 1/1");
   await tableOption.uncheck();
   await panel.waitForFunction(async () => (await chrome.storage.local.get("tableAsImage")).tableAsImage === false);
   await panel.reload();
@@ -618,9 +680,55 @@ try {
   await x.goto("https://x.com/compose/articles/edit/987654329");
   await x.locator('[data-testid="composer"]').waitFor();
   await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+  await panel.locator("#preflight").click();
+  await panel.getByText(/空白草稿 · 原生接口检测/).waitFor({timeout:6000});
+  assert.match(await panel.locator("#pub-body").innerText(), /表格 1/);
+  assert.equal(await x.locator("textarea").inputValue(), "");
+  await panel.screenshot({path:"artifacts/preflight.png"});
+  await panel.keyboard.press("Escape");
+  await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
   await panel.evaluate(() => document.querySelector("#write").click());
   await x.locator("[data-native-table] table").waitFor({timeout: 6000});
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
+  assert.equal(await panel.locator("#image-progress").textContent(), "表格 1/1");
+  const inspected = await worker.evaluate(
+    id => chrome.tabs.sendMessage(id, { type: "MDX_INSPECT" }), target.id,
+  );
+  await x.locator("textarea").fill("确认后修改的标题");
+  const stale = await worker.evaluate(({ id, inspected }) =>
+    chrome.tabs.sendMessage(id, {
+      type: "MDX_WRITE",
+      payload: {
+        draftURL: inspected.draftURL,
+        overwriteRevision: inspected.revision,
+        title: "过期的导入",
+        segments: [{ type: "html", html: "<p>旧内容</p>", text: "旧内容" }],
+      },
+    }), { id: target.id, inspected });
+  assert.match(stale.error, /草稿已变化/);
+  assert.equal(await x.locator("textarea").inputValue(), "确认后修改的标题");
+  assert.equal(await x.locator("[data-native-table]").count(), 1);
+  await panel.locator("#markdown").fill("# 替换标题\n\n这是新的正文");
+  await panel.locator("#article-title").fill("替换标题");
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await x.getByText("这是新的正文", { exact: true }).waitFor({timeout: 5000});
+  assert.equal(await x.locator("textarea").inputValue(), "替换标题");
+  assert.equal(await x.locator("[data-native-table]").count(), 0);
+  assert.equal(await x.locator('[data-testid="composer"]').innerText().then(text => text.trim()), "这是新的正文");
+  await panel.waitForFunction(() => !document.querySelector("#write").disabled);
+  const savedState = await panel.evaluate(() => chrome.storage.local.get(["overwriteBackups","writeRecords"]));
+  assert.match(savedState.overwriteBackups[0].text,/专注内容/);
+  assert.match(savedState.overwriteBackups[0].markdown[0],/环节/);
+  assert.equal(savedState.writeRecords[0].version,await panel.evaluate(() => chrome.runtime.getManifest().version));
+  assert.match(savedState.writeRecords[0].url,/987654329/);
+  await panel.locator("#backups").click();
+  panel.once("dialog", d => d.accept());
+  await panel.getByText("恢复到本地",{exact:true}).first().click();
+  await panel.waitForFunction(() => document.querySelector("#markdown").value.includes("专注内容"));
+  assert.equal(await x.locator("textarea").inputValue(), "替换标题");
+  await x.reload();
+  await x.getByText("这是新的正文", { exact: true }).waitFor();
   await x.goto("https://x.com/compose/articles/edit/987654330");
   await x.locator('[data-testid="composer"]').waitFor();
   // 模拟只能通过粘贴接收内容、没有原生 Markdown 接口的编辑器。
@@ -637,15 +745,60 @@ try {
   });
   await panel.locator("#source-view").click();
   await panel.locator("#markdown").fill("# 兼容测试\n\n前文\n\n| 名称 |\n| --- |\n| 甲 |\n\n后文");
-  panel.once("dialog", dialog => dialog.dismiss());
+  let fallbackPrompt;
+  panel.once("dialog", dialog => {
+    fallbackPrompt = dialog.message();
+    return dialog.dismiss();
+  });
   await panel.evaluate(() => document.querySelector("#write").click());
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已取消"));
+  assert.match(fallbackPrompt, /5 次.*React/);
+  assert.match(fallbackPrompt, /原生表格/);
+  assert.doesNotMatch(fallbackPrompt, /代码块/);
   assert.equal(await x.locator("textarea").inputValue(), "");
   assert.equal(await x.locator('[data-testid="composer"]').innerText(), "");
   panel.once("dialog", dialog => dialog.accept());
   await panel.evaluate(() => document.querySelector("#write").click());
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
   assert.match(await x.locator('[data-testid="composer"]').innerText(), /前文.*甲.*后文/s);
+  // 停止在已确认的段落边界，检查恢复后无重复，并拒绝用户已修改的目标。
+  for (const change of [false,true]) {
+    await x.evaluate(() => {
+      document.querySelector("textarea").value = "";
+      const editor = document.querySelector('[data-testid="composer"]');
+      editor.replaceChildren();
+      editor.addEventListener("paste", event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const text = event.clipboardData.getData("text/plain");
+        window.pasting = true;
+        setTimeout(() => { editor.append(text); window.pasting = false; }, 650);
+      }, {capture:true,once:true});
+    });
+    const first = "开头" + "甲".repeat(1797);
+    await panel.locator("#markdown").fill(first+"\n\n第二段文字\n\n"+"乙".repeat(1800));
+    await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+    await panel.evaluate(() => document.querySelector("#write").click());
+    await x.waitForFunction(() => window.pasting,null,{timeout:5000});
+    await panel.evaluate(() => document.querySelector("#stop").click());
+    await panel.waitForFunction(() => !document.querySelector("#resume").hidden && !document.querySelector("#write").disabled,null,{timeout:6000});
+    if (change) await x.locator("textarea").fill("后续修改");
+    await panel.evaluate(() => document.querySelector("#resume").click());
+    await panel.waitForFunction(() => !document.querySelector("#write").disabled,null,{timeout:6000});
+    const status = await panel.locator("#status-message").innerText();
+    if (change) {
+      assert.match(status,/变化/);
+      assert.equal(await x.locator("textarea").inputValue(),"后续修改");
+    } else {
+      assert.match(status,/已写入 X 草稿/);
+      const actual = await x.locator('[data-testid="composer"]').innerText();
+      assert.equal(actual.split("开头").length,2);
+      assert.ok(actual.endsWith("乙".repeat(1800)));
+    }
+  }
+  await panel.locator("#records").click();
+  assert.match(await panel.locator("#pub-body").innerText(), /已按要求停止/);
+  await panel.keyboard.press("Escape");
   const draftTotal = await panel.locator("#draft-count").textContent();
   const beforeClear = await panel.locator("#markdown").inputValue();
   panel.once("dialog", dialog => dialog.dismiss());
@@ -659,9 +812,22 @@ try {
   assert.equal(await panel.locator("#markdown").inputValue(), "");
   assert.equal(await panel.locator("#article-title").inputValue(), "");
   assert.equal(await panel.locator("#draft-count").textContent(), draftTotal);
+  let failedRequests = 0;
+  await context.route("https://images.example.com/retry.svg", route => {
+    failedRequests++;
+    return route.fulfill(failedRequests === 1 ? {status:503} : {contentType:"image/svg+xml",body:svg});
+  });
+  await panel.locator("#file-input").setInputFiles({
+    name:"retry.md",mimeType:"text/markdown",
+    buffer:Buffer.from("# 重试\n\n![待重试](https://images.example.com/retry.svg)")
+  });
+  await panel.locator('[data-tab="assets"]').click();
+  await panel.locator(".image-row").filter({hasText:"重试"}).getByText("重试",{exact:true}).click({timeout:5000});
+  await panel.waitForFunction(() => document.querySelector("#image-summary").textContent.includes("1/1"));
+  assert.ok(failedRequests >= 2);
   assert.deepEqual(errors, []);
   console.log(
-    "浏览器检查通过：文件导入、侧栏预览、草稿恢复、400px 布局、网络图片自动加载、真实 DraftJS 富文本和图片传递、多表格顺序/对齐/格式、代码块语言/缩进/空行/混排/保存重载、覆盖保护",
+    "浏览器检查通过：文件导入、侧栏预览、草稿恢复、400px 布局、网络图片自动加载、真实 DraftJS 富文本和图片传递、多表格顺序/对齐/格式、代码块语言/缩进/空行/混排/保存重载、覆盖保护、封面、检查、报告、备份、停止及续写、单项重试",
   );
 } finally {
   await context.close();

@@ -37,6 +37,33 @@ async function until(check) {
 const isMarkdownBlock = (segment) =>
   segment.type === "table" || segment.type === "code";
 
+// 只重试无副作用的 check，绝不重放实际写入。
+export async function checkNative(nativeTable, url, retry = true) {
+  const delays = retry ? [0, 200, 400, 800, 1200] : [0];
+  for (const [index, delay] of delays.entries()) {
+    if (delay) await pause(delay);
+    const verify = () => {
+      if (globalThis.location && location.href !== url)
+        throw new Error("草稿已切换，请重新检查连接");
+    };
+    verify();
+    let result;
+    try {
+      result = await nativeTable({ action: "check" });
+      if (typeof result?.ready !== "boolean") throw new Error("未收到有效响应");
+    } catch (error) {
+      if (index + 1 === delays.length)
+        throw new Error(
+          `原生接口检测失败（${index + 1} 次）：${error.message}。尚未写入草稿。`,
+        );
+      continue;
+    }
+    verify();
+    if (result.ready || index + 1 === delays.length)
+      return { ...result, attempts: index + 1 };
+  }
+}
+
 export async function writeArticle(
   payload,
   {
@@ -44,18 +71,29 @@ export async function writeArticle(
     url = globalThis.location.href,
     onProgress = () => {},
     nativeTable,
+    overwrite,
+    resume,
+    stopped = () => false,
+    checkpoint = () => {},
+    beforeMutation = () => {},
+    onCapability = () => {},
   } = {},
 ) {
   const state = inspectEditor(document, url);
   if (!state.ready) throw new Error(state.reason);
-  if (state.occupied) throw new Error("请新建空白草稿，现有内容不会被覆盖");
+  if (payload.draftURL && payload.draftURL !== url)
+    throw new Error("草稿已切换，请重新确认");
+  if (state.occupied && !overwrite && !resume)
+    throw new Error("请新建空白草稿，现有内容不会被覆盖");
   if (!payload.title?.trim() || [...payload.title].length > 100)
     throw new Error("请填写不超过 100 字的标题");
   if (
     payload.segments.some(
       (s) =>
         s.type === "image" &&
-        !/^data:(?:image\/(png|jpeg|webp|gif)|video\/mp4);base64,/.test(s.dataURL || ""),
+        !/^data:(?:image\/(png|jpeg|webp|gif)|video\/mp4);base64,/.test(
+          s.dataURL || "",
+        ),
     )
   )
     throw new Error("图片尚未准备好");
@@ -63,10 +101,17 @@ export async function writeArticle(
   if (payload.compatibleDraft && payload.compatibleDraft !== url)
     throw new Error("草稿已切换，请重新检查连接");
   if (nativeTable) {
-    const capability = await nativeTable({ action: "check" });
+    const capability = await checkNative(
+      nativeTable,
+      url,
+      hasBlocks && !payload.compatibleDraft,
+    );
+    onCapability(capability);
+    if (resume && resume.native !== capability.ready)
+      throw new Error("原生接口状态已变化，无法安全续写");
     if (capability?.ready === false) {
       if (hasBlocks && !payload.compatibleDraft)
-        return { needsTextFallback: true, draft: url };
+        return { needsTextFallback: true, draft: url, capability };
       nativeTable = null;
     }
   }
@@ -93,29 +138,89 @@ export async function writeArticle(
   const latest = inspectEditor(document, globalThis.location?.href || url);
   if (
     !latest.ready ||
-    latest.occupied ||
+    (latest.occupied && !overwrite && !resume) ||
     new URL(globalThis.location?.href || url).pathname !== new URL(url).pathname
   )
     throw new Error("草稿已变化，请重新检查空白草稿");
   const { title, body } = nodes(document);
   const win = document.defaultView;
-  Object.getOwnPropertyDescriptor(
-    title instanceof win.HTMLInputElement
-      ? win.HTMLInputElement.prototype
-      : win.HTMLTextAreaElement.prototype,
-    "value",
-  ).set.call(title, payload.title);
-  title.dispatchEvent(new win.Event("input", { bubbles: true }));
-  title.dispatchEvent(new win.Event("change", { bubbles: true }));
-  const imagesTotal = payload.segments.filter((s) => s.type === "image").length;
-  let imagesDone = 0;
+  const ensureActive = () => {
+    if (stopped()) throw new Error("已按要求停止写入");
+    if (win.location.href !== url || !body.isConnected || !title.isConnected)
+      throw new Error("编辑器已切换，已停止写入");
+  };
+  ensureActive();
+  if (
+    resume &&
+    (resume.url !== url ||
+      resume.title !== title.value ||
+      resume.html !== body.innerHTML ||
+      resume.title !== payload.title)
+  )
+    throw new Error("草稿已变化，无法安全续写");
+  if (!resume) {
+    if (overwrite) {
+      if (
+        overwrite.url !== url ||
+        title.value !== overwrite.title ||
+        body.innerHTML !== overwrite.html
+      )
+        throw new Error("确认后草稿已变化，请重新确认覆盖");
+      const hasBody = () =>
+        body.textContent.replace(/[\u200b-\u200d\ufeff]/g, "").trim() ||
+        body.querySelector('img,video,[data-block-type="atomic"]');
+      if (hasBody()) {
+        if (nativeTable) {
+          await nativeTable({ action: "clearBody", draft: overwrite });
+        } else {
+          body.focus();
+          if (
+            document.activeElement !== body ||
+            title.value !== overwrite.title ||
+            body.innerHTML !== overwrite.html ||
+            win.location.href !== url
+          )
+            throw new Error("编辑器状态已变化，请重新确认覆盖");
+          const selection = win.getSelection();
+          selection.selectAllChildren(body);
+          if (!document.execCommand("delete"))
+            throw new Error("编辑器无法清除原正文，请检查草稿");
+        }
+        await until(() => !hasBody());
+        if (
+          !body.isConnected ||
+          !title.isConnected ||
+          title.value !== overwrite.title ||
+          win.location.href !== url
+        )
+          throw new Error("编辑器已变化，已停止覆盖，请检查原草稿");
+      }
+    }
+    Object.getOwnPropertyDescriptor(
+      title instanceof win.HTMLInputElement
+        ? win.HTMLInputElement.prototype
+        : win.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(title, payload.title);
+    title.dispatchEvent(new win.Event("input", { bubbles: true }));
+    title.dispatchEvent(new win.Event("change", { bubbles: true }));
+  }
+  const mark = (done) =>
+    checkpoint({
+      done,
+      url,
+      title: title.value,
+      html: body.innerHTML,
+      native: !!nativeTable,
+    });
+  if (!resume) mark(0);
   for (const [i, segment] of payload.segments.entries()) {
+    if (i < (resume?.done || 0)) continue;
+    if (i) await pause(20);
+    ensureActive();
     onProgress({
       done: i,
       total: payload.segments.length,
-      imagesDone,
-      imagesTotal,
-      importingImage: segment.type === "image",
     });
     if (
       !body.isConnected ||
@@ -134,6 +239,8 @@ export async function writeArticle(
     range.collapse(false);
     win.getSelection().removeAllRanges();
     win.getSelection().addRange(range);
+    ensureActive();
+    beforeMutation();
     if (segment.type === "table" || segment.type === "code") {
       // Append directly to the current DraftJS state. Only an entirely empty
       // editor needs a seed character to obtain DraftJS character metadata.
@@ -177,17 +284,16 @@ export async function writeArticle(
         throw new Error(
           "X 未确认保存 Markdown 内容块，请检查草稿，勿重复导入。",
         );
+      mark(i + 1);
       onProgress({
         done: i + 1,
         total: payload.segments.length,
-        imagesDone,
-        imagesTotal,
-        importingImage: false,
       });
       continue;
     }
     const transfer = new win.DataTransfer();
     const previous = body.textContent;
+    const rules = body.querySelectorAll("hr").length;
     const media = body.querySelectorAll(
       'img,video,[data-block-type="atomic"]',
     ).length;
@@ -214,20 +320,19 @@ export async function writeArticle(
     );
     await until(() =>
       segment.type === "html"
-        ? body.textContent !== previous &&
-          body.textContent
-            .replace(/\s/g, "")
-            .includes(segment.text.replace(/\s/g, ""))
+        ? !segment.text.trim()
+          ? body.querySelectorAll("hr").length > rules
+          : body.textContent !== previous &&
+            body.textContent
+              .replace(/\s/g, "")
+              .includes(segment.text.replace(/\s/g, ""))
         : body.querySelectorAll('img,video,[data-block-type="atomic"]').length >
           media,
     );
-    if (segment.type === "image") imagesDone++;
+    mark(i + 1);
     onProgress({
       done: i + 1,
       total: payload.segments.length,
-      imagesDone,
-      imagesTotal,
-      importingImage: false,
     });
   }
   const normalize = (text) => text.replace(/\s/g, "");
@@ -251,5 +356,36 @@ export async function writeArticle(
         "表格或代码块完整性校验失败，请检查 X 草稿，勿重复导入。",
       );
   }
-  return { success: true };
+  if (title.value !== payload.title)
+    throw new Error("标题校验失败，请检查 X 草稿");
+  const expectedLinks = payload.segments.flatMap((segment) => {
+    if (segment.type !== "html") return [];
+    const template = document.createElement("template");
+    template.innerHTML = segment.html;
+    return [...template.content.querySelectorAll("a[href]")].map((a) =>
+      a.getAttribute("href"),
+    );
+  });
+  const links = [...body.querySelectorAll("a[href]")].map((a) =>
+    a.getAttribute("href"),
+  );
+  let matched = 0;
+  for (const href of expectedLinks) {
+    const index = links.indexOf(href);
+    if (index !== -1) {
+      matched++;
+      links.splice(index, 1);
+    }
+  }
+  return {
+    success: true,
+    audit: {
+      text: [...normalize(expected)].length,
+      links: matched,
+      expectedLinks: expectedLinks.length,
+      images: body.querySelectorAll("img").length,
+      videos: body.querySelectorAll("video").length,
+      native: !!nativeTable,
+    },
+  };
 }

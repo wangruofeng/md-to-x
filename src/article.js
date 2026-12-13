@@ -87,7 +87,7 @@ export function parseArticle(
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES)
     throw new Error("Markdown 超过 2 MB，请拆分后导入。");
   let body = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-  let metaTitle = "";
+  let metaTitle = "", cover = "";
   const frontmatter = body.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
   if (frontmatter) {
     const meta = parseDocument(frontmatter[1]);
@@ -96,6 +96,7 @@ export function parseArticle(
         `frontmatter 格式有误：${meta.errors[0].message.split("\n")[0]}`,
       );
     const data = meta.toJS({ maxAliasCount: 20 });
+    if (typeof data?.cover === "string" && safeImage(data.cover.trim())) cover = data.cover.trim();
     if (typeof data?.title === "string") metaTitle = data.title.trim();
     body = body.slice(frontmatter[0].length);
   }
@@ -219,7 +220,10 @@ export function parseArticle(
       // Keep paste operations bounded at complete block boundaries.
       let chunk = document.createElement("div");
       const flush = () => {
-        if (!chunk.childNodes.length) return;
+        if (!chunk.textContent.trim() && !chunk.querySelector("hr")) {
+          chunk = document.createElement("div");
+          return;
+        }
         segments.push({
           type: "html",
           html: chunk.innerHTML,
@@ -259,6 +263,7 @@ export function parseArticle(
   addFragment(null);
   return {
     title: articleTitle,
+    cover,
     html: preview.innerHTML,
     text: preview.textContent.trim(),
     images,
