@@ -1,3 +1,4 @@
+import { prepareWebP } from "./webp.js";
 import "./sidepanel.css";
 import { EditHistory } from "./edit-history.js";
 import { parseArticle, resolveLocalImage, MAX_IMAGE_BYTES } from "./article.js";
@@ -59,18 +60,22 @@ function tab(name) {
     b.setAttribute("aria-current", b.dataset.tab === name ? "page" : "false");
   });
 }
+function imageData(src) {
+  if (/^data:image\/webp;base64,/i.test(src)) return assets.get(src);
+  return assets.get(src) || (src.startsWith("data:") ? src : "");
+}
 function imageState() {
   $("image-list").replaceChildren();
   for (const img of article?.images || []) {
     const row = document.createElement("div");
     row.className = "image-item";
     const text = document.createElement("p");
-    text.textContent = `${assets.has(img.src) || img.src.startsWith("data:") ? "✓" : "○"} ${img.alt || img.src}`;
+    text.textContent = `${imageData(img.src) ? "✓" : "○"} ${img.alt || img.src}`;
     row.append(text);
     $("image-list").append(row);
   }
   $("image-summary").textContent =
-    `${article?.images.length || 0} 张图片 · ${article?.images.filter((i) => assets.has(i.src) || i.src.startsWith("data:")).length || 0} 张就绪`;
+    `${article?.images.length || 0} 张图片 · ${article?.images.filter((i) => imageData(i.src)).length || 0} 张就绪`;
 }
 function render() {
   try {
@@ -223,6 +228,10 @@ async function prepareFile(file, path) {
       /\.svg$/i.test(path.split(/[?#]/)[0]));
   if (file.size > MAX_IMAGE_BYTES) throw new Error("图片不能超过 15 MB");
   if (isSvg) file = await svgToWebP(file);
+  else if (file.type === "image/webp" ||
+    ((!file.type || file.type === "application/octet-stream") &&
+      /\.webp$/i.test(path.split(/[?#]/)[0])))
+    file = await prepareWebP(file, MAX_IMAGE_BYTES);
   if (
     !/^image\/(png|jpeg|webp|gif)$/.test(file.type) ||
     file.size > MAX_IMAGE_BYTES
@@ -399,7 +408,7 @@ async function prepareRemoteImages(retry = false) {
   const generation = documentGeneration;
   const images =
     article?.images.filter(
-      (i) => /^https?:/i.test(i.src) && !assets.has(i.src),
+      (i) => /^(https?:|data:image\/webp;base64,)/i.test(i.src) && !assets.has(i.src),
     ) || [];
   const results = await Promise.allSettled(
     images.map((img) => {
@@ -474,8 +483,7 @@ $("write").onclick = async () => {
         s.type === "image"
           ? {
               ...s,
-              dataURL:
-                assets.get(s.src) || (s.src.startsWith("data:") ? s.src : ""),
+              dataURL: imageData(s.src),
             }
           : s,
       ),

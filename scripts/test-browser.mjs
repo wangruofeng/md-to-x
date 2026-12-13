@@ -388,23 +388,45 @@ try {
 
   await x.goto("https://x.com/compose/articles/edit/987654327");
   await x.locator('[data-testid="composer"]').waitFor();
+  // 8 × 8 无损动画 WebP，红、蓝两帧分别显示 120 和 240 毫秒。
+  const animation =
+    "UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAABwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAcAAAcAAHgAAAJWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAcAAPAAAABWUDhMDwAAAC8HwAEABxDR//4HIqL/AQA=";
+  await context.route("https://images.example.com/motion.webp", (route) =>
+    route.fulfill({
+      contentType: "image/webp",
+      body: Buffer.from(animation, "base64"),
+    }),
+  );
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><rect width="12" height="16" fill="red"/></svg>';
-  await context.route("https://images.example.com/progress.svg?rev=1", (route) =>
-    route.fulfill({ contentType: "application/octet-stream", body: svg }),
+  await context.route(
+    "https://images.example.com/progress.svg?rev=1",
+    (route) =>
+      route.fulfill({ contentType: "application/octet-stream", body: svg }),
   );
   await panel.locator("#source-view").click();
   await panel
     .locator("#markdown")
-    .fill("# 进度测试\n\n![本地图](local.svg)\n\n![网络图](https://images.example.com/progress.svg?rev=1)");
-  await panel.locator("#folder-input").evaluate((input, svg) => {
-    const selection = new DataTransfer();
-    selection.items.add(new File([svg], "local.svg", { type: "image/svg+xml" }));
-    input.files = selection.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  }, svg);
+    .fill(
+      `# 进度测试\n\n![本地图](local.svg)\n\n![网络图](https://images.example.com/progress.svg?rev=1)\n\n![动画](motion.webp)\n\n![网络动画](https://images.example.com/motion.webp)\n\n![内嵌动画](data:image/webp;base64,${animation})`,
+    );
+  await panel.locator("#folder-input").evaluate(
+    (input, { svg, animation }) => {
+      const bytes = Uint8Array.from(atob(animation), (c) => c.charCodeAt(0));
+      const selection = new DataTransfer();
+      selection.items.add(
+        new File([bytes], "motion.webp", { type: "image/webp" }),
+      );
+      selection.items.add(
+        new File([svg], "local.svg", { type: "image/svg+xml" }),
+      );
+      input.files = selection.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    { svg, animation },
+  );
   await panel.waitForFunction(() =>
-    document.querySelector("#image-summary").textContent.includes("2 张就绪"),
+    document.querySelector("#image-summary").textContent.includes("5 张就绪"),
   );
   await x.evaluate(() => {
     window.celebrated = false;
@@ -428,8 +450,32 @@ try {
   );
   assert.equal(
     await panel.locator("#image-progress").textContent(),
-    "图片导入完成：2 / 2",
+    "图片导入完成：5 / 5",
   );
+  const animations = x.locator(
+    '[data-testid="composer"] img[data-file-type="image/gif"]',
+  );
+  assert.equal(await animations.count(), 3);
+  for (const animationImage of await animations.all()) {
+    const durations = await animationImage.evaluate(async (img) => {
+      const data = await (await fetch(img.src)).arrayBuffer();
+      const decoder = new ImageDecoder({ data, type: "image/gif" });
+      await decoder.tracks.ready;
+      const times = [];
+      for (
+        let frameIndex = 0;
+        frameIndex < decoder.tracks.selectedTrack.frameCount;
+        frameIndex++
+      ) {
+        const { image } = await decoder.decode({ frameIndex });
+        times.push(image.duration);
+        image.close();
+      }
+      decoder.close();
+      return times;
+    });
+    assert.deepEqual(durations, [120000, 240000]);
+  }
   const importedImages = x.locator('[data-testid="composer"] img[data-file-type="image/webp"]');
   assert.equal(await importedImages.count(), 2);
   for (const imported of await importedImages.all()) {
