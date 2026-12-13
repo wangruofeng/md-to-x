@@ -7,15 +7,16 @@ function articleTitle(doc) {
       !field.disabled &&
       !field.readOnly,
   );
+  const original = fields.filter((field) =>
+    field.matches('textarea[maxlength="100"]:not([aria-hidden="true"])'),
+  );
+  if (original.length === 1) return original[0];
   const named = fields.filter((field) =>
     /^(添加标题|新增標題|新增標題文字|標題|标题|add (a )?title|title)$/i.test(
       (field.placeholder || field.getAttribute("aria-label") || "").trim(),
     ),
   );
-  const candidates = named.length
-    ? named
-    : fields.filter((field) => field.matches('textarea[maxlength="100"]'));
-  return candidates.length === 1 ? candidates[0] : null;
+  return named.length === 1 ? named[0] : null;
 }
 
 function visibleEditor(element) {
@@ -37,6 +38,16 @@ function findBody(doc, title) {
     title.closest(
       '[role="dialog"], [data-testid="primaryColumn"], main, [role="main"]',
     ) || doc;
+  // v0.2.8 的正文节点自身带 composer 标记。优先于外层带标记的嵌套输入框。
+  const original = [
+    ...doc.querySelectorAll('[data-testid="composer"][contenteditable="true"]'),
+  ].filter(
+    (element) =>
+      visibleEditor(element) &&
+      element.closest('[role="dialog"]') === title.closest('[role="dialog"]'),
+  );
+  if (original.length === 1) return original[0];
+
   const editors = [
     ...scope.querySelectorAll('[contenteditable="true"], [contenteditable=""]'),
   ].filter(

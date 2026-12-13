@@ -126,3 +126,14 @@ test("正文标记变化时识别标题所在主栏内的多行编辑器，排�
     );
   assert.equal(inspectEditor(doc, url).ready, false);
 });
+
+test("优先使用 v0.2.8 的标题框和直接标记的 composer", () => {
+  const doc = page("已有正文");
+  doc.body.insertAdjacentHTML(
+    "afterbegin",
+    `
+    <input type="text" placeholder="Title">
+    <div data-testid="composer"><div role="textbox" contenteditable="true"></div></div>`,
+  );
+  assert.equal(inspectEditor(doc, url).occupied, true);
+});

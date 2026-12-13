@@ -155,7 +155,31 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
   return { inserted: true, blockKey: atomic.getKey() };
 };
 
-// 从当前正文及其 DraftJS 容器查找编辑器，兼容组件实例和函数组件。
+function isFiberKey(name) {
+  return (
+    name.startsWith("__reactFiber$") ||
+    name.startsWith("__reactInternalInstance$")
+  );
+}
+
+function supportsEditor(props) {
+  const state = props?.editorState;
+  if (
+    typeof state?.getCurrentContent !== "function" ||
+    typeof props.onChange !== "function"
+  )
+    return false;
+  const content = state.getCurrentContent();
+  return !!(
+    content?.createEntity &&
+    content.getBlockMap &&
+    state.constructor.push &&
+    state.constructor.forceSelection
+  );
+}
+
+// 先按 v0.2.8 的顺序从正文向上查找组件实例。函数组件只作为后备，
+// 避免中间层的 memoizedProps 遮住真正持有 DraftJS 状态的实例。
 function findEditor(body) {
   if (!body) return null;
   const nodes = [
@@ -163,22 +187,23 @@ function findEditor(body) {
     body.querySelector('[data-contents="true"]'),
     body.closest(".DraftEditor-root"),
   ];
+  let fallback = null;
   for (const node of nodes) {
     if (!node) continue;
-    const key = Object.getOwnPropertyNames(node).find(
-      (name) =>
-        name.startsWith("__reactFiber$") ||
-        name.startsWith("__reactInternalInstance$"),
-    );
-    let fiber = key && node[key];
-    for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
-      const props = fiber.stateNode?.props ?? fiber.memoizedProps;
-      if (
-        typeof props?.editorState?.getCurrentContent === "function" &&
-        typeof props.onChange === "function"
-      )
-        return props;
+    const keys = new Set([
+      ...Object.keys(node),
+      ...Object.getOwnPropertyNames(node),
+    ]);
+    for (const key of keys) {
+      if (!isFiberKey(key)) continue;
+      let fiber = node[key];
+      for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
+        const props = fiber.stateNode?.props;
+        if (supportsEditor(props)) return props;
+        if (!fallback && supportsEditor(fiber.memoizedProps))
+          fallback = fiber.memoizedProps;
+      }
     }
   }
-  return null;
+  return fallback;
 }
