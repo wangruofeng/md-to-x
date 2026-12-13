@@ -83,6 +83,30 @@ async function nativeTable(request) {
   return result;
 }
 
+async function draftDigest() {
+  const { title, body } = articleNodes(document);
+  if (!title || !body) throw new Error("请等待草稿加载完成后重新核对");
+  const copy = body.cloneNode(true);
+  copy
+    .querySelectorAll("img,video")
+    .forEach((el) => el.replaceWith("[" + el.localName + "]"));
+  const parts = [
+    title.value,
+    copy.textContent.replace(/\s+/g, " ").trim(),
+    [...body.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+  ];
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(parts)),
+  );
+  return {
+    images: body.querySelectorAll("img").length,
+    videos: body.querySelectorAll("video").length,
+    digest: Array.from(new Uint8Array(digest)).join("."),
+    page: performance.timeOrigin,
+  };
+}
+
 if (!globalThis.__mdToX) {
   globalThis.__mdToX = true;
   let busy = false;
@@ -90,6 +114,14 @@ if (!globalThis.__mdToX) {
   let stop = false;
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (message.type === "MDX_VERIFY") {
+      if (busy || location.href !== message.url) {
+        reply({ error: "请打开记录对应的草稿，等待写入结束后核对" });
+        return;
+      }
+      draftDigest().then(reply, (error) => reply({ error: error.message }));
+      return true;
+    }
     if (message.type === "MDX_STOP") {
       if (busy && activeTransfer && activeTransfer === message.transferId)
         stop = true;
@@ -201,9 +233,11 @@ if (!globalThis.__mdToX) {
           .catch(() => {}),
     })
       .then(
-        (result) => {
+        async (result) => {
           try {
             if (result.success) {
+              if (result.audit)
+                result.audit.snapshot = await draftDigest().catch(() => null);
               inspectedDraft = null;
               interrupted = null;
               celebrate();

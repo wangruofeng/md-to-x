@@ -1,3 +1,17 @@
+import { button, installTools } from "./workbench.js";
+import {
+  queue,
+  prepareMovie,
+  maxVideo,
+  movie,
+  dataSize,
+  humanSize,
+  download,
+  exportMarkdown,
+  reading,
+  localAsset,
+  fileStore,
+} from "./media-tools.js";
 import { coverManager } from "./cover.js";
 import {
   checkPanel,
@@ -32,6 +46,15 @@ let filename = "未命名.md",
   drafts = [],
   busy = false,
   timer;
+const network = queue(4),
+  encoder = queue(1);
+let controller = new AbortController();
+const originalSizes = new Map(),
+  failedVideos = new Set();
+let draftURL = "",
+  draftId = "",
+  removedDraft;
+let selectedKind = "all";
 const remoteLoads = new Map();
 const remoteAttempts = new Set();
 let documentGeneration = 0;
@@ -48,6 +71,7 @@ tableOption.onchange = async () => {
 const editValue = () => ({
   source: source.value,
   title: $("article-title").value,
+  at: Date.now(),
   start: source.selectionStart,
   end: source.selectionEnd,
 });
@@ -74,18 +98,25 @@ const message = (text, error = false) => {
 const snapshot = () => ({
   source: source.value,
   title: $("article-title").value,
+  draftURL,
+  draftId,
   filename,
   updatedAt: Date.now(),
   history: history.serialize(),
   coverOverride: cover.snapshot(),
   mediaLinks: [...mediaLinks],
+  videoFallbacks: [...failedVideos].filter((src) => source.value.includes(src)),
 });
+function saveStatus(state, label) {
+  $("save-state").dataset.state = state;
+  $("save-state").textContent = label;
+}
 async function save() {
   try {
     await storage.set({ current: snapshot() });
-    $("save-state").textContent = "已自动保存";
+    saveStatus("saved", "已自动保存");
   } catch {
-    $("save-state").textContent = "保存失败";
+    saveStatus("error", "保存失败");
   }
 }
 function tab(name) {
@@ -100,7 +131,9 @@ function imageData(src) {
   return assets.get(src) || (src.startsWith("data:") ? src : "");
 }
 function assetKind(src) {
-  return imageData(src)?.startsWith("data:video/mp4;") ? "video" : "image";
+  return movie(src) || imageData(src)?.startsWith("data:video/mp4;")
+    ? "video"
+    : "image";
 }
 
 const assetDialog = $("asset-dialog");
@@ -123,9 +156,56 @@ function previewAsset(src, label, video) {
   assetDialog.showModal();
 }
 
+for (const b of document.querySelectorAll("[data-kind]"))
+  b.onclick = () => {
+    selectedKind = b.dataset.kind;
+    if (article) imageState();
+  };
+function locate(path, index, select = true, table = false) {
+  const raw = source.value;
+  const refs = table
+    ? article.segments.filter((s) => s.type === "table").map((s) => s.markdown)
+    : article.images.map((i) => i.src);
+  let offset =
+    raw.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0].length || 0;
+  let start = -1;
+  for (let i = 0; i <= index; i++) {
+    const target = refs[i];
+    start = raw.indexOf(target, offset);
+    while (
+      start >= 0 &&
+      !table &&
+      !/(?:!\[[^\]\n]*\]\(<?|src=["']|\]:\s*)$/i.test(
+        raw.slice(Math.max(0, start - 4096), start),
+      )
+    )
+      start = raw.indexOf(target, start + target.length);
+    if (start < 0) throw new Error("无法准确定位此引用，请在源码中搜索");
+    offset = start + target.length;
+  }
+  if (!table && !/(?:\]\(<?|src=["']|\]:\s*)$/i.test(raw.slice(0, start)))
+    throw new Error("无法准确定位此地址，请在源码中搜索");
+  if (select) {
+    tab("writing");
+    view(false);
+    source.focus();
+    source.setSelectionRange(start, start + path.length);
+    source.scrollTop = Math.max(
+      0,
+      (source.scrollHeight * start) / raw.length - source.clientHeight / 2,
+    );
+  }
+  return [start, start + path.length];
+}
 function imageState() {
   $("image-list").replaceChildren();
+  document
+    .querySelectorAll("[data-kind]")
+    .forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.kind === selectedKind)),
+    );
   for (const [index, img] of article.images.entries()) {
+    if (selectedKind !== "all" && assetKind(img.src) !== selectedKind) continue;
     const src = imageData(img.src);
     const video = assetKind(img.src) === "video";
     const kind = video ? "视频" : "图片";
@@ -171,16 +251,121 @@ function imageState() {
       row.onclick = () => previewAsset(src, label, video);
     }
     $("image-list").append(row);
+    const actions = document.createElement("div");
+    actions.className = "asset-actions";
+    const info = document.createElement("small");
+    const size = dataSize(src);
+    const original = originalSizes.get(img.src);
+    const sizes =
+      (original && original !== size ? humanSize(original) + " → " : "") +
+      humanSize(size);
+    info.textContent = src ? sizes : "";
+    if (src) {
+      const thumb = row.querySelector("img,video");
+      const meta = () => {
+        const w = video ? thumb.videoWidth : thumb.naturalWidth,
+          h = video ? thumb.videoHeight : thumb.naturalHeight;
+        if (w)
+          info.textContent =
+            sizes +
+            " · " +
+            w +
+            " × " +
+            h +
+            (video ? " · " + thumb.duration.toFixed(1) + " 秒" : "");
+      };
+      thumb.addEventListener(video ? "loadedmetadata" : "load", meta);
+      meta();
+      actions.append(info);
+    }
+    actions.append(
+      button("定位", () => locate(img.src, index)),
+      button("替换", () => {
+        const range = locate(img.src, index, false);
+        $("swap-file").onchange = async (e) => {
+          const file = e.target.files[0];
+          e.target.value = "";
+          if (file)
+            try {
+              await insertFiles([file], range);
+            } catch (e) {
+              message(e.message, true);
+            }
+        };
+        $("swap-file").click();
+      }),
+      button("复制地址", () => navigator.clipboard.writeText(img.src)),
+    );
+    if (src)
+      actions.append(
+        button("下载", () =>
+          download(
+            src,
+            localAsset.test(img.src)
+              ? img.src.split("/").pop()
+              : "asset-" + (index + 1) + "." + src.split(";")[0].split("/")[1],
+          ),
+        ),
+      );
+    if (movie(img.src))
+      actions.append(
+        button("改用链接", () => {
+          failedVideos.add(img.src);
+          render();
+          save();
+          tab("writing");
+          $("checks").open = true;
+        }),
+      );
+    if (/^https?:/i.test(img.src) && src)
+      actions.append(
+        button("重载", async () => {
+          const generation = documentGeneration;
+          assets.delete(img.src);
+          try {
+            await prepareRemoteImages(true, img.src);
+          } catch (e) {
+            if (generation === documentGeneration) {
+              assets.set(img.src, src);
+              render();
+              throw e;
+            }
+          }
+        }),
+      );
+    $("image-list").append(actions);
+  }
+  if (selectedKind === "all" || selectedKind === "table") {
+    const tables = $("preview").querySelectorAll("table[data-mdx-table]");
+    const blocks = article.segments.filter((s) => s.type === "table");
+    tables.forEach((table, i) => {
+      const png = () => tableImage(table);
+      const name = "表格 " + (i + 1);
+      const row = document.createElement("div");
+      row.className = "asset-actions";
+      row.append(
+        button(name + " · 预览", () => previewAsset(png(), name, false)),
+        button("定位", () => locate(blocks[i].markdown, i, true, true)),
+        button("下载 PNG", () => download(png(), "table-" + (i + 1) + ".png")),
+      );
+      $("image-list").append(row);
+    });
   }
   const videos = article.images.filter(
     (img) => assetKind(img.src) === "video",
   ).length;
   const images = article.images.length - videos;
   const ready = article.images.filter((img) => imageData(img.src)).length;
+  if (!$("image-list").children.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted small";
+    empty.textContent = "当前分类暂无素材。";
+    $("image-list").append(empty);
+  }
   $("image-summary").textContent =
     `图片 ${images} · 视频 ${videos} · 已就绪 ${ready}/${article.images.length}`;
   $("stats").textContent =
-    `${article.stats.characters} 字符 · ${images} 图片 · ${videos} 视频 · ${article.stats.tables} 表格`;
+    `${article.stats.characters} 字符 · ${images} 图片 · ${videos} 视频 · ${article.stats.tables} 表格 · 约 ${reading(article.text).minutes} 分钟`;
 }
 function mediaSummary(media) {
   const linked = media.filter((item) => item.href).length;
@@ -225,6 +410,8 @@ function render() {
       title: $("article-title").value,
       filename,
       mediaLinks,
+      embedVideo: true,
+      failedVideos,
     });
     if (!$("article-title").value && source.value.trim())
       $("article-title").value = article.title;
@@ -273,9 +460,11 @@ function render() {
     );
     imageState();
     cover.render();
-    $("retry-assets").hidden = !referencedFiles().some(
-      (i) => /^https?:/i.test(i.src) && !imageData(i.src),
-    );
+    $("retry-assets").hidden =
+      ![...failedVideos].some((src) => /^https?:/i.test(src)) &&
+      !referencedFiles().some(
+        (i) => /^https?:/i.test(i.src) && !imageData(i.src),
+      );
     queueMicrotask(() =>
       prepareRemoteImages().catch((e) =>
         message(`图片未全部加载：${e.message}`, true),
@@ -290,6 +479,7 @@ function render() {
   }
 }
 function load(data) {
+  $("finder").hidden = true;
   $("image-progress").hidden = true;
   assetDialog.close();
   cover.load(data.coverOverride);
@@ -297,7 +487,16 @@ function load(data) {
   $("new-draft").hidden = $("resume").hidden = $("report").hidden = true;
   clearTimeout(timer);
   documentGeneration++;
+  controller.abort();
+  controller = new AbortController();
+  failedVideos.clear();
+  for (const src of data.videoFallbacks || []) failedVideos.add(src);
+  originalSizes.clear();
+  draftURL = data.draftURL || "";
+  draftId = data.id || data.draftId || "";
+  selectedKind = "all";
   remoteLoads.clear();
+  updateQueue();
   remoteAttempts.clear();
   mediaLinks = new Map(data.mediaLinks || []);
   $("checks").open = false;
@@ -321,39 +520,113 @@ async function importFile(file) {
   load({ source: await file.text(), filename: file.name });
   message("已导入，检查预览后即可写入 X");
 }
+async function storeDrafts(next) {
+  await storage.set({ drafts: next });
+  drafts = next;
+  renderDrafts();
+}
+$("draft-search").oninput = renderDrafts;
+$("undo-delete").onclick = async () => {
+  if (!removedDraft) return;
+  if (drafts.length >= 20) return message("请先腾出一个草稿位置", true);
+  const next = [...drafts];
+  next.splice(removedDraft.index, 0, removedDraft.item);
+  try {
+    await storeDrafts(next);
+    removedDraft = null;
+    $("undo-delete").hidden = true;
+  } catch (e) {
+    message(e.message, true);
+  }
+};
 function renderDrafts() {
   $("draft-count").textContent = drafts.length;
-  $("draft-list").replaceChildren();
-  if (!drafts.length) {
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = "还没有保存的版本。";
-    $("draft-list").append(p);
-  }
-  for (const draft of drafts) {
+  const list = $("draft-list");
+  list.replaceChildren();
+  const query = $("draft-search").value.trim().toLowerCase();
+  for (const d of drafts
+    .filter((d) =>
+      [d.title, d.filename, d.source].some((t) =>
+        t?.toLowerCase().includes(query),
+      ),
+    )
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))) {
     const row = document.createElement("div");
     row.className = "draft-item";
-    const open = document.createElement("button");
-    open.className = "text-button";
-    open.textContent = `${draft.title || draft.filename} · ${new Date(draft.updatedAt).toLocaleString("zh-CN")}`;
-    open.onclick = () => load(draft);
-    const remove = document.createElement("button");
-    remove.className = "draft-delete";
-    remove.textContent = "删除";
+    const update = (values) =>
+      storeDrafts(
+        drafts.map((item) =>
+          d.id === item.id ? { ...item, ...values } : item,
+        ),
+      );
+    const open = button(
+      (d.pinned ? "置顶 · " : "") + (d.title || d.filename),
+      () => {
+        if (
+          source.value &&
+          source.value !== d.source &&
+          !confirm("打开草稿将替换当前编辑内容，是否继续？")
+        )
+          return;
+        load(d);
+        view(false);
+      },
+      "text-button",
+    );
+    const meta = document.createElement("div");
+    meta.className = "draft-meta";
+    meta.textContent =
+      new Date(d.updatedAt).toLocaleString("zh-CN") +
+      " · " +
+      d.source.length +
+      " 字符";
+    if (/^https:\/\/x\.com\/compose\/articles\/edit\/\d+/.test(d.draftURL)) {
+      const link = document.createElement("a");
+      link.href = d.draftURL;
+      link.textContent = "打开关联草稿";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      meta.append(" · ", link);
+    } else meta.append(" · 仅本地");
+    const remove = button(
+      "删除",
+      async () => {
+        const index = drafts.indexOf(d);
+        await storeDrafts(drafts.filter((item) => item !== d));
+        removedDraft = { index, item: d };
+        $("undo-delete").hidden = false;
+      },
+      "draft-delete",
+    );
     remove.setAttribute("aria-label", "删除草稿");
-    remove.onclick = async () => {
-      drafts = drafts.filter((d) => d.id !== draft.id);
-      await storage.set({ drafts });
-      renderDrafts();
-    };
-    row.append(open, remove);
-    $("draft-list").append(row);
+    row.append(
+      open,
+      meta,
+      button(d.pinned ? "取消置顶" : "置顶", () =>
+        update({ pinned: !d.pinned }),
+      ),
+      button("重命名", () => {
+        const title = prompt("草稿标题", d.title)?.trim();
+        if (title) return update({ title, updatedAt: Date.now() });
+      }),
+      button("导出", () => exportMarkdown(d)),
+      remove,
+    );
+    list.append(row);
   }
+  if (!list.children.length)
+    list.textContent = query ? "没有匹配的草稿" : "还没有保存的版本。";
 }
 async function addDraft() {
-  drafts = [{ ...snapshot(), id: crypto.randomUUID() }, ...drafts].slice(0, 20);
-  await storage.set({ drafts });
-  renderDrafts();
+  const next = [...drafts];
+  if (next.length >= 20) {
+    const i = next.findLastIndex((d) => !d.pinned);
+    if (i === -1) throw new Error("草稿已满，请取消置顶或删除一份草稿");
+    if (!confirm("草稿已满，将替换最早的未置顶草稿，继续吗？"))
+      throw new Error("已取消保存");
+    next.splice(i, 1);
+  }
+  await storeDrafts([{ ...snapshot(), id: crypto.randomUUID() }, ...next]);
 }
 const readData = (blob) =>
   new Promise((resolve, reject) => {
@@ -387,7 +660,12 @@ async function svgToWebP(file) {
     URL.revokeObjectURL(url);
   }
 }
-async function prepareFile(file, path) {
+async function prepareFile(file, path, signal = controller.signal) {
+  signal.throwIfAborted();
+  if (movie(path) || file.type === "video/mp4")
+    return readData(
+      await encoder(() => prepareMovie(file, MAX_IMAGE_BYTES, signal), signal),
+    );
   const isSvg =
     file.type === "image/svg+xml" ||
     ((!file.type || file.type === "application/octet-stream") &&
@@ -399,7 +677,9 @@ async function prepareFile(file, path) {
     ((!file.type || file.type === "application/octet-stream") &&
       /\.webp$/i.test(path.split(/[?#]/)[0]))
   )
-    return readData(await prepareWebP(file, MAX_IMAGE_BYTES));
+    return readData(
+      await encoder(() => prepareWebP(file, MAX_IMAGE_BYTES), signal),
+    );
   if (
     !/^image\/(png|jpeg|webp|gif)$/.test(file.type) ||
     file.size > MAX_IMAGE_BYTES
@@ -538,12 +818,23 @@ source.oninput = () => {
   $("image-progress").hidden = true;
   render();
   history.record(editValue());
-  $("save-state").textContent = "正在保存…";
+  saveStatus("saving", "正在保存…");
   clearTimeout(timer);
-  timer = setTimeout(save, 400);
+  timer = setTimeout(() => {
+    timer = null;
+    save();
+  }, 400);
 };
 $("article-title").oninput = source.oninput;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && timer) {
+    clearTimeout(timer);
+    timer = null;
+    save();
+  }
+});
 $("welcome").addEventListener("paste", (e) => {
+  if (e.defaultPrevented) return;
   const text = e.clipboardData.getData("text/plain");
   if (text) {
     e.preventDefault();
@@ -562,10 +853,75 @@ $("drop-zone").addEventListener("dragleave", (e) => {
 $("drop-zone").addEventListener("drop", (e) => {
   e.preventDefault();
   $("drop-overlay").hidden = true;
-  if (!busy)
-    importFile(e.dataTransfer.files[0]).catch((e) => message(e.message, true));
+  if (busy) return;
+  const list = [...e.dataTransfer.files];
+  if (list.length && list.every(isAttachment))
+    insertFiles(list).catch((e) => message(e.message, true));
+  else importFile(list[0]).catch((e) => message(e.message, true));
 });
+function isAttachment(f) {
+  return f.type.startsWith("image/") || movie(f.name) || f.type === "video/mp4";
+}
+document.addEventListener(
+  "paste",
+  (e) => {
+    if (
+      busy ||
+      $("writing").hidden ||
+      document.querySelector("dialog[open]") ||
+      e.target.closest("input")
+    )
+      return;
+    const list = [...e.clipboardData.files].filter(isAttachment);
+    if (!list.length) return;
+    e.preventDefault();
+    insertFiles(list).catch((e) => message(e.message, true));
+  },
+  true,
+);
+async function insertFiles(list, range = null) {
+  const original = source.value;
+  const signal = controller.signal;
+  const start = range?.[0] ?? source.selectionStart,
+    end = range?.[1] ?? source.selectionEnd;
+  const lines = [];
+  for (const file of list) {
+    const data = await prepareFile(file, file.name, signal);
+    const ext = data.split(";")[0].split("/")[1];
+    const path = "./mdx-assets/" + crypto.randomUUID() + "." + ext;
+    const blob = await (await fetch(data)).blob();
+    signal.throwIfAborted();
+    await fileStore(path, blob);
+    signal.throwIfAborted();
+    if (source.value !== original || busy)
+      throw new Error("编辑内容已变化，请重新插入");
+    assets.set(path, data);
+    originalSizes.set(path, file.size);
+    lines.push(
+      range
+        ? path
+        : "![" +
+            (file.name || "素材").replace(/[\[\]\r\n]/g, "-") +
+            "](" +
+            path +
+            ")",
+    );
+  }
+  tab("writing");
+  view(false);
+  source.setRangeText(
+    range ? lines[0] : "\n\n" + lines.join("\n\n") + "\n\n",
+    start,
+    end,
+    "end",
+  );
+  source.oninput();
+  source.focus();
+  clearTimeout(timer);
+  await save();
+}
 function view(preview) {
+  if (preview) $("finder").hidden = true;
   $("preview").hidden = !preview;
   $("source-container").hidden = preview;
   $("source-view").classList.toggle("selected", !preview);
@@ -666,18 +1022,33 @@ $("save-draft").onclick = () =>
 $("choose-folder").onclick = () => $("folder-input").click();
 $("folder-input").onchange = async (e) => {
   const selectedFiles = [...e.target.files];
+  for (const src of failedVideos)
+    if (resolveLocalImage(src, selectedFiles) && !/^https?:/i.test(src))
+      failedVideos.delete(src);
+  render();
   files = selectedFiles;
   try {
-    for (const image of referencedFiles()) {
+    for (const image of new Map(
+      referencedFiles().map((item) => [item.src, item]),
+    ).values()) {
       if (/^(https?:|data:)/.test(image.src)) continue;
       const file = resolveLocalImage(image.src, selectedFiles);
       if (!file) continue;
-      const dataURL = await prepareFile(file, file.name);
-      if (files !== selectedFiles) return;
-      assets.set(image.src, dataURL);
+      try {
+        const dataURL = await prepareFile(file, file.name);
+        if (files !== selectedFiles) return;
+        originalSizes.set(image.src, file.size);
+        assets.set(image.src, dataURL);
+      } catch (error) {
+        if (files !== selectedFiles) return;
+        if (!movie(image.src)) throw error;
+        assets.delete(image.src);
+        failedVideos.add(image.src);
+        message(file.name + " · " + error.message + "，请填写视频链接", true);
+      }
     }
     $("folder-state").textContent =
-      `已选择 ${files.length} 个文件；仅载入文章引用的图片`;
+      `已选择 ${files.length} 个文件；仅载入文章引用的素材`;
     render();
   } catch (e) {
     if (files === selectedFiles) {
@@ -688,28 +1059,58 @@ $("folder-input").onchange = async (e) => {
 };
 async function prepareRemoteImages(retry = false, only = null) {
   const generation = documentGeneration;
+  const signal = controller.signal;
   const images =
-    referencedFiles().filter(
+    Array.from(
+      new Map(referencedFiles().map((item) => [item.src, item])).values(),
+    ).filter(
       (i) =>
         (!only || i.src === only) &&
-        /^(https?:|data:image\/webp;base64,)/i.test(i.src) &&
+        (localAsset.test(i.src) ||
+          /^(https?:|data:image\/webp;base64,)/i.test(i.src)) &&
         !assets.has(i.src),
     ) || [];
+  if (!images.length) return;
+  const visible = new Set(
+    [...$("preview").querySelectorAll("img,video")]
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height && r.top < innerHeight && r.bottom > 0;
+      })
+      .map((el) => el.getAttribute("aria-label") || el.alt?.split(" · ")[0]),
+  );
+  images.sort(
+    (a, b) => Number(visible.has(b.alt)) - Number(visible.has(a.alt)),
+  );
   const results = await Promise.allSettled(
     images.map((img) => {
       if (remoteLoads.has(img.src)) return remoteLoads.get(img.src);
       if (!retry && remoteAttempts.has(img.src)) return;
       remoteAttempts.add(img.src);
-      const pending = (async () => {
+      const pending = network(async () => {
+        if (localAsset.test(img.src)) {
+          const file = await fileStore(img.src);
+          if (!file)
+            throw new Error("本机找不到此素材，请替换或重新选择文件夹");
+          const dataURL = await prepareFile(file, img.src, signal);
+          signal.throwIfAborted();
+          assets.set(img.src, dataURL);
+          originalSizes.set(img.src, file.size);
+          return;
+        }
+        const limit = movie(img.src) ? maxVideo : MAX_IMAGE_BYTES;
         const response = await fetch(img.src, {
           credentials: "omit",
           referrerPolicy: "no-referrer",
           redirect: "error",
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(movie(img.src) ? 90000 : 20000),
+          ]),
         });
-        if (!response.ok) throw new Error(`图片加载失败：${response.status}`);
+        if (!response.ok) throw new Error(`素材加载失败：${response.status}`);
         const length = Number(response.headers.get("content-length"));
-        if (length > MAX_IMAGE_BYTES) throw new Error("网络图片超过 15 MB");
+        if (length > limit) throw new Error("网络素材超过大小限制");
         const reader = response.body.getReader();
         const chunks = [];
         let size = 0;
@@ -717,9 +1118,9 @@ async function prepareRemoteImages(retry = false, only = null) {
           const { done, value } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > MAX_IMAGE_BYTES) {
+          if (size > limit) {
             await reader.cancel();
-            throw new Error("网络图片超过 15 MB");
+            throw new Error("网络素材超过大小限制");
           }
           chunks.push(value);
         }
@@ -729,29 +1130,52 @@ async function prepareRemoteImages(retry = false, only = null) {
               response.headers.get("content-type")?.split(";")[0].trim() || "",
           }),
           img.src,
+          signal,
         );
-        if (generation === documentGeneration) assets.set(img.src, dataURL);
-      })();
+        if (generation === documentGeneration) {
+          originalSizes.set(img.src, size);
+          assets.set(img.src, dataURL);
+        }
+      }, signal);
       remoteLoads.set(img.src, pending);
+      updateQueue();
       pending
         .finally(() => {
-          if (remoteLoads.get(img.src) === pending) remoteLoads.delete(img.src);
+          if (remoteLoads.get(img.src) === pending) {
+            remoteLoads.delete(img.src);
+            updateQueue();
+          }
         })
         .catch(() => {});
       return pending;
     }),
   );
   if (generation !== documentGeneration) return;
-  if (images.some((i) => assets.has(i.src))) render();
+  const failed = images.filter(
+    (img, i) =>
+      movie(img.src) && results[i].status === "rejected" && !img.coverOnly,
+  );
+  for (const img of failed) failedVideos.add(img.src);
+  if (failed.length)
+    message("MP4 无法加载或转换，已改为链接或文字提示，请检查后写入。", true);
+  if (failed.length || images.some((i) => assets.has(i.src))) render();
   else if (article && results.some((r) => r.status === "rejected"))
     imageState();
   const index = results.findIndex(
-    (r, i) => r.status === "rejected" && !images[i].coverOnly,
+    (r, i) =>
+      r.status === "rejected" && !images[i].coverOnly && !movie(images[i].src),
   );
   if (index >= 0)
     throw new Error(
       `${images[index].alt || "素材"} · ${results[index].reason.message}`,
     );
+}
+function updateQueue() {
+  const el = $("asset-progress");
+  el.hidden = !remoteLoads.size;
+  el.textContent = remoteLoads.size
+    ? "准备素材 · 剩余 " + remoteLoads.size + " 项"
+    : "";
 }
 function diagnosticText(result) {
   return `原生接口检测 ${result.attempts} 次 · ${result.ready ? "表格和代码块接口就绪" : result.reason || "未找到兼容的编辑器接口"}`;
@@ -867,8 +1291,13 @@ function publishingError(title) {
   }
   return "";
 }
-$("retry-assets").onclick = () =>
+$("retry-assets").onclick = () => {
+  for (const src of failedVideos)
+    if (/^https?:/i.test(src)) failedVideos.delete(src);
+  render();
+  save();
   prepareRemoteImages(true).catch((e) => message(e.message, true));
+};
 $("preflight").onclick = () => {
   if (!article) return message("请先修复 Markdown 解析错误", true);
   const title = $("article-title").value;
@@ -1064,6 +1493,20 @@ async function publish(previous = null) {
       throw new Error(result.error);
     }
     if (!result.success) throw new Error("未收到写入确认，请检查原稿");
+    draftURL = target.draftURL;
+    await save();
+    if (draftId && drafts.some((d) => d.id === draftId)) {
+      const updated = drafts.map((d) =>
+        d.id === draftId ? { ...d, draftURL } : d,
+      );
+      try {
+        await storage.set({ drafts: updated });
+        drafts = updated;
+        renderDrafts();
+      } catch {
+        entry.detail += " · 地址关联未保存";
+      }
+    }
     recovery = null;
     $("new-draft").hidden = true;
     done = kinds.length;
@@ -1115,6 +1558,18 @@ $("new-draft").onclick = async () => {
     message(e.message, true);
   }
 };
+installTools({
+  getArticle: () => article,
+  getHistory: () => history.serialize(),
+  source,
+  view,
+  snapshot,
+  format,
+  cover,
+  imageData,
+  message,
+  isBusy: () => busy,
+});
 $("help").onclick = () => $("help-dialog").showModal();
 renderIcons();
 try {

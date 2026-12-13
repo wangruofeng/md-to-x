@@ -14,7 +14,7 @@ function line(text, css = "") {
   item.textContent = text;
   root.append(item);
 }
-function action(label, callback) {
+function action(label, callback, parent = root) {
   const button = document.createElement("button");
   button.className = "button outline";
   button.textContent = label;
@@ -28,21 +28,21 @@ function action(label, callback) {
       button.disabled = false;
     }
   };
-  root.append(button);
+  parent.append(button);
 }
 function show(title) {
   $("pub-title").textContent = title;
   root.replaceChildren();
   if (!dialog.open) dialog.showModal();
 }
-function draftLink(url) {
+function draftLink(url, parent = root) {
   if (!/^https:\/\/x\.com\/compose\/articles\/edit\/\d+/.test(url)) return;
   const link = document.createElement("a");
   link.href = url;
   link.textContent = "打开 X 草稿";
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  root.append(link);
+  parent.append(link);
 }
 export function describe(article, kind, data, source) {
   const kinds = article.segments.map((s) =>
@@ -66,7 +66,11 @@ export function describe(article, kind, data, source) {
   const plain = source
     .replace(/^```[^]*?^```.*$/gm, "")
     .replace(/`[^`]*`/g, "");
-  if (/<\/?[a-z][^>]*>/i.test(plain))
+  if (
+    /<\/?[a-z][^>]*>/i.test(
+      plain.replace(/<\/?(?:video|source|audio)\b[^>]*>/gi, ""),
+    )
+  )
     warnings.push("检测到 HTML 标签，未支持的标签可能被移除。");
   if (/^\s*(?:[-*] \[[ xX]\]|\[\^.+?\]:|\$\$|:::)/m.test(plain))
     warnings.push("任务框、脚注、公式或扩展语法可能无法保留原格式。");
@@ -137,7 +141,22 @@ export function checkPanel({
   for (const warning of info.warnings) line(warning, "pub-warn");
   if (info.urls.length) {
     line(`正文有 ${info.urls.length} 个链接。仅检查地址格式，未联网检测。`);
-    action("查看地址", () => line(info.urls.join("\n")));
+    action("查看地址", () => {
+      for (const href of new Set(info.urls)) {
+        if (!/^https?:\/\//i.test(href)) {
+          line(href || "空地址");
+          continue;
+        }
+        const a = document.createElement("a");
+        a.href = href;
+        a.textContent = "手动打开 · " + href;
+        a.rel = "noreferrer noopener";
+        a.target = "_blank";
+        const item = document.createElement("div");
+        item.append(a);
+        root.append(item);
+      }
+    });
   }
   const connection = document.createElement("div");
   root.append(connection);
@@ -195,6 +214,39 @@ export function journal(storage, restore) {
         line("可见节点或链接数量不足，请在 X 中复核，勿重复导入。", "pub-warn");
     }
     line("进度表示编辑器已接收，媒体上传和云端保存仍需在 X 确认。");
+    if (row.verification) line(row.verification);
+    if (row.audit?.snapshot)
+      action("复核当前 X 草稿", async () => {
+        const [tab] = await chrome.tabs.query({
+          active: true,
+          lastFocusedWindow: true,
+        });
+        if (tab?.url !== row.url)
+          throw new Error("请先打开记录对应的 X 草稿。");
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ["content.js"],
+        });
+        const current = await chrome.tabs.sendMessage(tab.id, {
+          type: "MDX_VERIFY",
+          url: row.url,
+        });
+        if (current.error) throw new Error(current.error);
+        const samePage = current.page === row.audit.snapshot.page;
+        const match =
+          current.digest === row.audit.snapshot.digest &&
+          current.images === row.images &&
+          current.videos === row.videos;
+        row.verification =
+          new Date().toLocaleString("zh-CN") +
+          " · " +
+          (samePage ? "当前编辑页" : "重新打开后") +
+          (match
+            ? "可见标题、正文、链接和媒体数量一致"
+            : "内容或媒体数量有差异，请检查加载状态和草稿");
+        line(row.verification, match ? "pub-ok" : "pub-warn");
+        await put("writeRecords", row, 30);
+      });
     if (row.cover) line("封面请从素材页下载，在 X 手动设置。");
     draftLink(row.url);
   }
@@ -204,25 +256,32 @@ export function journal(storage, restore) {
     const list = await read("writeRecords");
     if (!list.length) line("暂无记录。本机保留最近 30 次结果。");
     for (const item of list) {
-      line(
-        item.title +
-          "\n" +
-          new Date(item.time).toLocaleString("zh-CN") +
-          " · v" +
-          item.version +
-          "\n" +
-          item.status,
-      );
-      action("查看报告", () => report(item));
-      draftLink(item.url);
+      const entry = document.createElement("section");
+      entry.className = "write-entry";
+      const title = document.createElement("strong");
+      title.textContent = item.title;
+      const meta = document.createElement("small");
+      meta.textContent = new Date(item.time).toLocaleString("zh-CN") + " · v" + item.version;
+      const status = document.createElement("span");
+      status.textContent = item.status;
+      const actions = document.createElement("div");
+      actions.className = "entry-actions";
+      action("查看报告", () => report(item), actions);
+      draftLink(item.url, actions);
+      entry.append(title, meta, status, actions);
+      root.append(entry);
     }
-    if (list.length)
+    if (list.length) {
+      const footer = document.createElement("footer");
+      footer.className = "records-footer";
+      root.append(footer);
       action("清空记录", async () => {
         if (!confirm("清空本机写入记录？不会删除 X 草稿。")) return;
         await storage.set({ writeRecords: [] });
         $("report").hidden = true;
         dialog.close();
-      });
+      }, footer);
+    }
   };
   $("backups").onclick = async () => {
     show("覆盖前备份");

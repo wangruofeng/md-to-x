@@ -59,7 +59,7 @@ function mediaURL(value) {
   }
 }
 
-function convertMedia(preview, links) {
+function convertMedia(preview, links, embedVideo, failedVideos) {
   const media = [];
   for (const player of preview.querySelectorAll("audio, video")) {
     const kind = player.localName === "audio" ? "音频" : "视频";
@@ -67,6 +67,14 @@ function convertMedia(preview, links) {
       .map(node => node.getAttribute("src")?.trim()).filter(Boolean);
     const src = sources[0] || "";
     const label = player.getAttribute("aria-label") || player.title || kind;
+    const mp4 = sources.find(path => safeImage(path) && /\.mp4(?:[?#]|$)/i.test(path));
+    if (embedVideo && mp4 && player.localName === "video" && !failedVideos.has(mp4) && !player.closest("table")) {
+      const image = preview.ownerDocument.createElement("img");
+      image.setAttribute("src",mp4);
+      image.alt = label;
+      player.replaceWith(image);
+      continue;
+    }
     const direct = sources.map(mediaURL).find(Boolean) ||
       mediaURL(player.querySelector("a[href]")?.getAttribute("href"));
     const href = direct || mediaURL(links.get(src));
@@ -82,7 +90,7 @@ function convertMedia(preview, links) {
 
 export function parseArticle(
   source,
-  { document = globalThis.document, title = "", filename = "", mediaLinks = new Map() } = {},
+  { document = globalThis.document, title = "", filename = "", mediaLinks = new Map(), embedVideo = false, failedVideos = new Set() } = {},
 ) {
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES)
     throw new Error("Markdown 超过 2 MB，请拆分后导入。");
@@ -162,7 +170,15 @@ export function parseArticle(
   );
   const preview = document.createElement("div");
   preview.innerHTML = html;
-  const media = convertMedia(preview, mediaLinks);
+  for (const image of preview.querySelectorAll("img")) {
+    const src=image.getAttribute("src");
+    if (!failedVideos.has(src)) continue;
+    const player=document.createElement("video");
+    player.setAttribute("src",src);
+    player.title=image.alt;
+    image.replaceWith(player);
+  }
+  const media = convertMedia(preview, mediaLinks, embedVideo, failedVideos);
   for (const img of preview.querySelectorAll("img")) {
     if (!safeImage(img.getAttribute("src"))) img.remove();
   }

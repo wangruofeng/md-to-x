@@ -79,6 +79,25 @@ try {
   assert.equal(await panel.locator("#preview table tbody tr").count(), 4);
   assert.equal(await panel.locator("#preview table td").last().textContent(), "45 分钟");
   assert.match(await panel.locator("#stats").textContent(), /1 表格/);
+  await panel.locator("#x-preview").click();
+  await panel.locator("#x-result img").evaluate(img => img.decode());
+  assert.equal(await panel.locator("#x-result table").count(),0);
+  await panel.locator('[data-device="mobile"]').click();
+  await panel.screenshot({path:"artifacts/x-preview.png"});
+  await panel.keyboard.press("Escape");
+  await panel.locator("#stats").click();
+  assert.match(await panel.locator("#pub-body").innerText(),/英文/);
+  await panel.keyboard.press("Escape");
+  await panel.locator("#tools").click();
+  await panel.getByText("查找替换",{exact:false}).first().click();
+  await panel.locator("#needle").fill("专注内容");
+  await panel.locator("#replacement").fill("新标题");
+  await panel.locator("#replace-all").click();
+  assert.match(await panel.locator("#markdown").inputValue(),/新标题/);
+  await panel.locator("#end-find").click();
+  await panel.locator("#markdown").press("Meta+z");
+  assert.equal(await panel.locator("#markdown").inputValue(),initialSource);
+  await panel.locator("#preview-view").click();
   let remoteRequests = 0;
   await context.route("https://images.example.com/**", (route) => {
     remoteRequests++;
@@ -140,6 +159,14 @@ try {
   await panel.locator('[data-tab="drafts"]').click();
   const draftCount = await panel.locator(".draft-item").count();
   assert.ok(draftCount > 0);
+  await panel.locator("#draft-search").fill("不存在的关键词");
+  assert.equal(await panel.locator(".draft-item").count(),0);
+  await panel.locator("#draft-search").fill("");
+  await panel.getByRole("button",{name:"置顶",exact:true}).first().click();
+  await panel.getByText("取消置顶",{exact:true}).first().click();
+  await panel.getByRole("button",{name:"删除草稿",exact:true}).first().click();
+  await panel.locator("#undo-delete").click();
+  await panel.waitForFunction(n=>document.querySelectorAll(".draft-item").length===n,draftCount);
   await panel.locator(".draft-item").first().locator("button").first().click();
   assert.match(await panel.locator("#markdown").inputValue(), /专注内容/);
   await panel.locator('[data-tab="drafts"]').click();
@@ -517,6 +544,9 @@ try {
   assert.match(await panel.locator("#pub-body").innerText(), /视频 3\/3/);
   assert.match(await panel.locator("#pub-body").innerText(), /封面/);
   await panel.screenshot({path:"artifacts/report.png"});
+  await worker.evaluate(id=>chrome.tabs.update(id,{active:true}),target.id);
+  await panel.getByText("复核当前 X 草稿",{exact:true}).click();
+  await panel.getByText(/媒体数量一致/).waitFor({timeout:5000});
   await panel.keyboard.press("Escape");
   const videos = x.locator('[data-testid="composer"] video[data-file-type="video/mp4"]');
   assert.equal(await videos.count(), 3);
@@ -825,6 +855,65 @@ try {
   await panel.locator(".image-row").filter({hasText:"重试"}).getByText("重试",{exact:true}).click({timeout:5000});
   await panel.waitForFunction(() => document.querySelector("#image-summary").textContent.includes("1/1"));
   assert.ok(failedRequests >= 2);
+  await panel.locator('[data-tab="writing"]').click();
+  await panel.locator("#source-view").click();
+  await panel.locator("#markdown").fill("# 视频素材\n\n![动画](data:image/webp;base64,"+animation+")");
+  const mp4=await panel.locator("#preview video").evaluate(v=>v.src.split(",")[1]);
+  await context.route("https://images.example.com/import.mp4",route=>route.fulfill({body:Buffer.from(mp4,"base64"),contentType:"video/mp4"}));
+  await panel.locator("#markdown").fill('# 视频素材\n\n<video src="https://images.example.com/import.mp4"></video>\n\n![本地](./movie.mp4)');
+  await panel.locator("#folder-input").evaluate((input,data)=>{
+    const files=new DataTransfer();
+    files.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"movie.mp4",{type:"video/mp4"}));
+    input.files=files.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  },mp4);
+  await panel.waitForFunction(()=>document.querySelectorAll("#preview video").length===2,null,{timeout:6000});
+  await panel.locator('[data-tab="assets"]').click();
+  await panel.locator('[data-kind="video"]').click();
+  assert.equal(await panel.locator(".image-row").count(),2);
+  await panel.getByText("定位",{exact:true}).last().click();
+  assert.equal(await panel.locator("#markdown").evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),"./movie.mp4");
+  await x.goto("https://x.com/compose/articles/edit/987654331");
+  await x.locator('[data-testid="composer"]').waitFor();
+  await worker.evaluate(id=>chrome.tabs.update(id,{active:true}),target.id);
+  await panel.evaluate(()=>document.querySelector("#write").click());
+  await panel.waitForFunction(()=>!document.querySelector("#write").disabled,null,{timeout:8000});
+  assert.match(await panel.locator("#status-message").innerText(),/已写入 X 草稿/);
+  assert.equal(await x.locator('video[data-file-type="video/mp4"]').count(),2);
+  assert.equal(await panel.locator("#image-progress").innerText(),"视频 2/2");
+  await panel.bringToFront();
+  await panel.locator("#markdown").fill("# 大视频\n\n![长视频](large.mp4)");
+  await panel.locator("#folder-input").evaluate((input,data)=>{
+    const free=new Uint8Array(16*1024*1024);
+    new DataView(free.buffer).setUint32(0,free.length);
+    free.set([102,114,101,101],4);
+    const dt=new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0)),free],"large.mp4",{type:"video/mp4"}));
+    input.files=dt.files;input.dispatchEvent(new Event("change",{bubbles:true}));
+  },mp4);
+  await panel.waitForFunction(()=>document.querySelector("#preview video")||document.querySelector("#media-list label"),null,{timeout:12000});
+  assert.equal(await panel.locator("#preview video").count(),1,await panel.locator("#status-message").textContent());
+  assert.ok(await panel.locator("#preview video").evaluate(v=>v.src.length<15*1024*1024*4/3));
+  await context.route("https://images.example.com/broken.mp4",route=>route.fulfill({body:"invalid",contentType:"video/mp4"}));
+  await panel.locator("#markdown").fill('<video src="https://images.example.com/broken.mp4"></video>');
+  await panel.waitForFunction(()=>document.querySelector("#preview a")?.href.endsWith("broken.mp4"),null,{timeout:5000});
+  await panel.locator("#markdown").fill("# 粘贴图片\n\n正文");
+  await panel.locator("#markdown").evaluate(el=>{
+    const dt=new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="),c=>c.charCodeAt(0))],"paste.png",{type:"image/png"}));
+    el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));
+  });
+  await panel.waitForFunction(()=>document.querySelector("#markdown").value.includes("mdx-assets"),null,{timeout:5000});
+  await panel.waitForFunction(()=>document.querySelector("#save-state").textContent==="已自动保存");
+  assert.ok(await panel.evaluate(async()=> (await chrome.storage.local.get("current")).current.source.includes("mdx-assets")));
+  await panel.reload();
+  await panel.waitForFunction(()=>document.querySelector("#image-summary").textContent.includes("1/1"),null,{polling:100,timeout:6000}).catch(async error=>{
+    console.log(await panel.evaluate(()=>["status-message","image-summary","markdown"].map(id=>{const el=document.getElementById(id);return (el.value||el.textContent).slice(0,180)})),errors);
+    throw error;
+  });
+  await panel.locator("#tools").click();
+  await panel.screenshot({path:"artifacts/tools.png"});
+  await panel.keyboard.press("Escape");
   assert.deepEqual(errors, []);
   console.log(
     "浏览器检查通过：文件导入、侧栏预览、草稿恢复、400px 布局、网络图片自动加载、真实 DraftJS 富文本和图片传递、多表格顺序/对齐/格式、代码块语言/缩进/空行/混排/保存重载、覆盖保护、封面、检查、报告、备份、停止及续写、单项重试",

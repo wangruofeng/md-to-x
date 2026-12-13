@@ -45,8 +45,11 @@
             ><span id="filename">未命名.md</span></span
           >
           <div class="document-actions">
-            <span id="save-state">仅保存在本机</span>
-            <button id="clear-content" class="text-button small" disabled>清空内容</button>
+            <button id="tools" class="text-button small">工具</button>
+            <span id="save-state" role="status">仅保存在本机</span>
+            <button id="clear-content" type="button" disabled>
+              <span data-icon="eraser"></span>清空内容
+            </button>
           </div>
         </div>
         <div class="toolbar" aria-label="Markdown 格式工具">
@@ -145,6 +148,11 @@
             </button>
           </div>
         </div>
+        <div id="finder" hidden>
+          <input id="needle" aria-label="查找文本" placeholder="查找文本">
+          <input id="replacement" aria-label="替换文本" placeholder="替换为">
+          <div class="pub-row"><span id="matches"></span><button id="next">下一个</button><button id="replace">替换</button><button id="replace-all">全部替换</button><button id="end-find">关闭</button></div>
+        </div>
         <div id="drop-zone" class="editor-area">
           <div id="welcome" class="welcome">
             <p class="eyebrow">MARKDOWN → X ARTICLE</p>
@@ -186,7 +194,7 @@
             ></article>
           </div>
           <div id="drop-overlay" class="drop-overlay" hidden>
-            <span data-icon="upload"></span>松开，导入这篇文章
+            <span data-icon="upload"></span>松开以导入文章或素材
           </div>
         </div>
         <details id="checks" class="checks" hidden>
@@ -199,7 +207,7 @@
       <section id="assets" class="secondary-panel" hidden>
         <div class="section-heading">
           <span class="eyebrow">ARTICLE ASSETS</span>
-          <h2>文章里的图片和视频</h2>
+          <h2>图片、视频与表格</h2>
           <p>
             选择文章所在文件夹，自动匹配 Markdown
             中的相对路径。仅访问你选择的文件。
@@ -212,7 +220,7 @@
           <div class="pub-row"><a id="cover-save" download="cover.jpg" hidden>下载封面</a><button id="cover-remove" class="text-button small" hidden>移除</button></div>
         </section>
         <button id="choose-folder" class="button outline wide">
-          <span data-icon="folder"></span>选择图片文件夹
+          <span data-icon="folder"></span>选择素材文件夹
         </button>
         <p id="folder-state" class="muted small">
           文件夹可包含子目录；关闭侧栏后需重新选择。
@@ -221,6 +229,10 @@
           <span id="image-summary">0 张图片</span>
         </div>
         <button id="retry-assets" class="text-button small" hidden>重试未加载的网络素材</button>
+        <div id="filters" class="pub-row" aria-label="筛选素材">
+          <button data-kind="all">全部</button><button data-kind="image">图片</button><button data-kind="video">视频</button><button data-kind="table">表格</button>
+        </div>
+        <input id="swap-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4" hidden>
         <div id="image-list" class="image-list"></div>
       </section>
 
@@ -232,11 +244,14 @@
             当前编辑内容自动保存。点击「存草稿」可另存一个版本，最多保留 20 份。
           </p>
         </div>
+        <input id="draft-search" type="search" aria-label="搜索草稿" placeholder="搜索标题或正文">
+        <div class="pub-row"><button class="text-button small" id="versions">当前文章历史版本</button><button class="text-button small" id="undo-delete" hidden>撤销删除</button></div>
         <div id="draft-list"></div>
       </section>
 
       <footer class="bottom-bar">
         <div class="pub-row pub-nav">
+          <button id="x-preview" class="text-button small">X 预览</button>
           <button id="preflight" class="text-button small">发布前检查</button>
           <button id="records" class="text-button small">写入记录</button>
           <button id="backups" class="text-button small">备份</button>
@@ -263,6 +278,7 @@
           aria-live="polite"
           hidden
         ></div>
+        <div id="asset-progress" class="muted small" role="status" hidden></div>
         <div id="image-progress" class="muted small" role="status" hidden></div>
         <progress
           id="progress"
@@ -272,7 +288,7 @@
           hidden
         ></progress>
         <div class="footer-actions">
-          <span id="stats" class="stats">0 字符 · 0 图片 · 0 视频 · 0 表格</span>
+          <button id="stats" class="stats" title="查看详细统计">0 字符</button>
           <div>
             <button id="save-draft" class="button quiet">存草稿</button
             ><button id="write" class="button primary">
@@ -289,6 +305,12 @@
       hidden
     />
     <input id="folder-input" type="file" webkitdirectory multiple hidden />
+    <dialog id="x-dialog" aria-label="X 排版预览">
+      <form method="dialog" class="dialog-heading"><h2>X 排版预览</h2><button class="icon-button" aria-label="关闭排版预览"><span data-icon="close"></span></button></form>
+      <div class="pub-row"><button type="button" data-device="desktop">桌面</button><button type="button" data-device="mobile">手机</button><label><input id="raw-blocks" type="checkbox">模拟接口降级</label></div>
+      <p id="x-hint">本地近似效果，最终排版以 X 为准。</p>
+      <div id="x-frame"><article id="x-result" class="prose"></article></div>
+    </dialog>
     <dialog id="pub-dialog" aria-labelledby="pub-title">
       <form method="dialog" class="dialog-heading"><h2 id="pub-title"></h2>
         <button aria-label="关闭面板" class="icon-button" autofocus><span data-icon="close"></span></button>
@@ -335,8 +357,7 @@
           草稿已有内容时，插件会先询问是否覆盖。X 账号需要具备长文创作权限。
         </p>
         <p>
-          表格按 X 原生 Markdown
-          内容块导入，保留行列和对齐；代码块保留语言标记、缩进和空行。图片在写入前需全部准备就绪。
+          表格默认转为 PNG，关闭开关后尝试使用原生表格。可用「X 预览」检查排版，用「工具」查找替换或导出 Markdown。
         </p>
         <button class="button primary wide">知道了</button>
       </form>
