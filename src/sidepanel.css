@@ -443,6 +443,39 @@ h1 {
   gap: 6px;
   min-width: 0;
 }
+.table-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 11px;
+  cursor: pointer;
+}
+.table-option input {
+  appearance: none;
+  cursor: pointer;
+  margin: 0;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 12px;
+  background: #969b99;
+}
+.table-option input:checked {
+  background: var(--primary);
+}
+.table-option input::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--inverse);
+}
+.table-option input:checked::before {
+  transform: translateX(12px);
+}
 #connection-text {
   overflow: hidden;
   white-space: nowrap;

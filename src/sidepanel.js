@@ -1,3 +1,4 @@
+import { tableImage } from "./table-image.js";
 import { prepareWebP } from "./webp.js";
 import "./sidepanel.css";
 import { EditHistory } from "./edit-history.js";
@@ -27,6 +28,14 @@ const remoteAttempts = new Set();
 let documentGeneration = 0;
 let mediaLinks = new Map();
 const source = $("markdown");
+const tableOption = $("table-as-image");
+tableOption.onchange = async () => {
+  try {
+    await storage.set({ tableAsImage: tableOption.checked });
+  } catch {
+    message("表格设置仅在本次侧栏中生效，未能保存到本机", true);
+  }
+};
 const editValue = () => ({
   source: source.value,
   title: $("article-title").value,
@@ -665,16 +674,18 @@ $("write").onclick = async () => {
     const generation = documentGeneration;
     await prepareRemoteImages(true);
     if (generation !== documentGeneration) return;
+    const tables = $("preview").querySelectorAll("table[data-mdx-table]");
+    let tableIndex = 0;
     const payload = {
       title: $("article-title").value,
-      segments: article.segments.map((s) =>
-        s.type === "image"
-          ? {
-              ...s,
-              dataURL: imageData(s.src),
-            }
-          : s,
-      ),
+      segments: article.segments.map(segment => {
+        if (segment.type === "table" && tableOption.checked) {
+          return { type: "image", dataURL: tableImage(tables[tableIndex++]) };
+        }
+        if (segment.type === "image")
+          return { ...segment, dataURL: imageData(segment.src) };
+        return segment;
+      }),
     };
     if (payload.segments.some((s) => s.type === "image" && !s.dataURL)) {
       tab("assets");
@@ -769,6 +780,8 @@ document.querySelectorAll("[data-icon]").forEach((el) => {
   el.setAttribute("aria-hidden", "true");
 });
 try {
+  const preferences = await storage.get("tableAsImage");
+  tableOption.checked = preferences.tableAsImage !== false;
   const result = await storage.get("current");
   const saved = await storage.get("drafts");
   drafts = saved.drafts || [];

@@ -597,6 +597,32 @@ try {
   await panel.waitForFunction(() =>
     document.querySelector("#connection-text").textContent.includes("空白草稿就绪"),
   );
+  const tableOption = panel.locator("#table-as-image");
+  assert.equal(await tableOption.isChecked(), true);
+  await panel.locator("#source-view").click();
+  await panel.locator("#markdown").fill(initialSource);
+  await panel.evaluate(() => document.querySelector("#write").click());
+  const tablePNG = x.locator('[data-file-type="image/png"]');
+  await tablePNG.waitFor({timeout: 6000});
+  assert.equal(await tablePNG.evaluate(async img => {
+    await img.decode();
+    return img.naturalWidth;
+  }), 1200);
+  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
+  await tableOption.uncheck();
+  await panel.waitForFunction(async () => (await chrome.storage.local.get("tableAsImage")).tableAsImage === false);
+  await panel.reload();
+  await panel.locator("#markdown").waitFor();
+  assert.equal(await tableOption.isChecked(), false);
+  await panel.locator("#markdown").fill(initialSource);
+  await x.goto("https://x.com/compose/articles/edit/987654329");
+  await x.locator('[data-testid="composer"]').waitFor();
+  await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await x.locator("[data-native-table] table").waitFor({timeout: 6000});
+  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
+  await x.goto("https://x.com/compose/articles/edit/987654330");
+  await x.locator('[data-testid="composer"]').waitFor();
   // 模拟只能通过粘贴接收内容、没有原生 Markdown 接口的编辑器。
   await x.evaluate(() => {
     const editor = document.createElement("div");
