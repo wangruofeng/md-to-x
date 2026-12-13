@@ -687,7 +687,7 @@ try {
   await panel.waitForFunction(() =>
     document.querySelector("#connection-text").textContent.includes("空白草稿就绪"),
   );
-  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("接口就绪"));
+  assert.equal(await panel.locator("#status-message").isVisible(), false);
   const tableOption = panel.locator("#table-as-image");
   assert.equal(await tableOption.isChecked(), true);
   await panel.locator("#source-view").click();
@@ -711,7 +711,7 @@ try {
   await x.locator('[data-testid="composer"]').waitFor();
   await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
   await panel.locator("#preflight").click();
-  await panel.getByText(/空白草稿 · 原生接口检测/).waitFor({timeout:6000});
+  await panel.locator("#pub-body").getByText("已连接 · 空白草稿就绪",{exact:true}).waitFor({timeout:6000});
   assert.match(await panel.locator("#pub-body").innerText(), /表格 1/);
   assert.equal(await x.locator("textarea").inputValue(), "");
   await panel.screenshot({path:"artifacts/preflight.png"});
@@ -775,6 +775,16 @@ try {
   });
   await panel.locator("#source-view").click();
   await panel.locator("#markdown").fill("# 兼容测试\n\n前文\n\n| 名称 |\n| --- |\n| 甲 |\n\n后文");
+  const checkQuietly = async () => {
+    await panel.evaluate(() => document.querySelector("#check-editor").click());
+    await panel.waitForFunction(() => !document.querySelector("#check-editor").disabled);
+    assert.equal(await panel.locator("#status-message").isVisible(),false);
+    await panel.evaluate(() => document.querySelector("#preflight").click());
+    await panel.locator("#pub-body").getByText(/已连接 · /).waitFor({timeout:3000});
+    assert.doesNotMatch(await panel.locator("#pub-body").innerText(),/原生接口检测|React|editorState/);
+    await panel.keyboard.press("Escape");
+  };
+  await checkQuietly();
   let fallbackPrompt;
   panel.once("dialog", dialog => {
     fallbackPrompt = dialog.message();
@@ -782,7 +792,7 @@ try {
   });
   await panel.evaluate(() => document.querySelector("#write").click());
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已取消"));
-  assert.match(fallbackPrompt, /5 次.*React/);
+  assert.doesNotMatch(fallbackPrompt, /原生接口检测|React|editorState|5 次/);
   assert.match(fallbackPrompt, /原生表格/);
   assert.doesNotMatch(fallbackPrompt, /代码块/);
   assert.equal(await x.locator("textarea").inputValue(), "");
@@ -791,6 +801,8 @@ try {
   await panel.evaluate(() => document.querySelector("#write").click());
   await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
   assert.match(await x.locator('[data-testid="composer"]').innerText(), /前文.*甲.*后文/s);
+  await checkQuietly();
+  assert.match(await panel.locator("#connection-text").innerText(),/草稿已有内容/);
   // 停止在已确认的段落边界，检查恢复后无重复，并拒绝用户已修改的目标。
   for (const change of [false,true]) {
     await x.evaluate(() => {

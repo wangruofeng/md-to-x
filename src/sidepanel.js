@@ -1177,25 +1177,19 @@ function updateQueue() {
     ? "准备素材 · 剩余 " + remoteLoads.size + " 项"
     : "";
 }
-function diagnosticText(result) {
-  return `原生接口检测 ${result.attempts} 次 · ${result.ready ? "表格和代码块接口就绪" : result.reason || "未找到兼容的编辑器接口"}`;
+function connectionText(target) {
+  return target.occupied ? "已连接 · 草稿已有内容" : "已连接 · 空白草稿就绪";
 }
 $("check-editor").onclick = async () => {
   $("check-editor").disabled = true;
   $("write").disabled = true;
   $("connection-dot").classList.remove("connected");
-  message("正在检测 X 编辑器和原生接口…");
+  message("正在连接 X 编辑器…");
   try {
     const result = await editor();
-    $("connection-text").textContent = result.occupied
-      ? "已连接 · 草稿已有内容"
-      : "已连接 · 空白草稿就绪";
+    $("connection-text").textContent = connectionText(result);
     $("connection-dot").classList.add("connected");
-    const report = await chrome.tabs.sendMessage(result.id, {
-      type: "MDX_DIAGNOSE",
-      draftURL: result.draftURL,
-    });
-    message(report.error || diagnosticText(report), !report.ready);
+    message("");
   } catch (e) {
     message(e.message, true);
     $("connection-dot").classList.remove("connected");
@@ -1309,18 +1303,7 @@ $("preflight").onclick = () => {
     media: article.media.length ? mediaSummary(article.media) : "",
     cover: !!cover.currentCover(),
     write: () => publish(),
-    inspect: async () => {
-      const target = await editor(false);
-      const report = await chrome.tabs.sendMessage(target.id, {
-        type: "MDX_DIAGNOSE",
-        draftURL: target.draftURL,
-      });
-      return (
-        (target.occupied ? "草稿已有内容" : "空白草稿") +
-        " · " +
-        (report.error || diagnosticText(report))
-      );
-    },
+    inspect: async () => connectionText(await editor(false)),
   });
 };
 $("write").onclick = () => publish();
@@ -1454,23 +1437,20 @@ async function publish(previous = null) {
       ]
         .filter(Boolean)
         .join("和");
-      const detail = diagnosticText(result.capability);
       if (
         !confirm(
-          `${detail}。\n无法插入原生${affected}。是否将${affected}按 Markdown 原文导入？取消会保留原草稿。`,
+          `当前无法插入原生${affected}。是否改用 Markdown 原文？取消会保留原草稿。`,
         )
       ) {
         $("image-progress").hidden = true;
         entry.status = "已取消，尚未写入 X 草稿";
-        entry.detail = detail;
-        message(detail + "。" + entry.status);
+        message(entry.status);
         return;
       }
       payload.compatibleDraft = target.draftURL;
       if (!asImage) update = importProgress(kinds, "表格原文");
       result = await send();
     }
-    if (result.capability) entry.detail = diagnosticText(result.capability);
     if (article.media.length)
       entry.detail = [entry.detail, mediaSummary(article.media)]
         .filter(Boolean)

@@ -1,5 +1,5 @@
 import { articleBody, articleNodes } from "./editor-body.js";
-import { checkNative, inspectEditor, writeArticle } from "./x-adapter.js";
+import { inspectEditor, writeArticle } from "./x-adapter.js";
 function celebrate() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const body = articleBody(document);
@@ -156,12 +156,6 @@ if (!globalThis.__mdToX) {
           reply(backup);
         },
         () => reply(backup),
-      );
-      return true;
-    }
-    if (message.type === "MDX_DIAGNOSE") {
-      checkNative(nativeTable, message.draftURL).then(reply, (error) =>
-        reply({ error: error.message }),
       );
       return true;
     }

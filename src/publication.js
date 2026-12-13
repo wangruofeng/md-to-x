@@ -194,7 +194,9 @@ export function journal(storage, restore) {
     line(row.status, row.audit ? "pub-ok" : "pub-warn");
     line(row.progress);
     line(row.mode);
-    if (row.detail) line(row.detail);
+    // 旧版本将接口检测和媒体说明合并保存在同一字段。
+    const detail = row.detail?.split("\n").filter(text => !text.startsWith("原生接口检测 ")).join("\n");
+    if (detail) line(detail);
     if (row.audit) {
       const a = row.audit;
       const lines = ["标题已核对"];

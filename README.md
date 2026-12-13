@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.18 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.18/md-to-x-0.2.18.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.19 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.19/md-to-x-0.2.19.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 
@@ -71,7 +71,7 @@
 
 侧栏底部的「表格转图片」默认开启，选择会保存在本机。写入时，插件按原文顺序将表格转换为 PNG，保留行列和对齐。图片中的文字无法直接编辑，链接无法点击。含图片的表格请关闭此开关。
 
-原生表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。点击「检查连接」可查看原生接口的检测次数和结果。写入原生内容块前，插件最多检测 5 次，首次成功即停止。检测失败时会提示缺少的组件或方法，写入操作不会自动重试。若原生接口不可用，普通正文仍可导入。文章含表格或代码块时，插件会询问是否将这些内容按 Markdown 原文导入。点击取消会保留原草稿。
+原生表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。「检查连接」和「发布前检查」只检查编辑页和草稿状态。写入时，只有原生表格或代码块需要改用 Markdown 原文时，插件才会请求确认。普通正文和转成图片的表格不触发此提示。点击取消会保留原草稿。
 
 ## 图片处理
 
