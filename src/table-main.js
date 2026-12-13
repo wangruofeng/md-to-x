@@ -7,29 +7,12 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
   )
     throw new Error("当前页面不是 X 长文草稿");
   const element = articleBody(document);
-  const key =
-    element &&
-    Object.keys(element).find(
-      (k) =>
-        k.startsWith("__reactFiber$") ||
-        k.startsWith("__reactInternalInstance$"),
-    );
-  let fiber = key && element[key],
-    editor;
-  for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
-    if (
-      fiber.stateNode?.props?.editorState?.getCurrentContent &&
-      typeof fiber.stateNode.props.onChange === "function"
-    ) {
-      editor = fiber.stateNode;
-      break;
-    }
+  const editor = findEditor(element);
+  if (!editor) {
+    if (action === "check") return { ready: false };
+    throw new Error("X 编辑器连接已中断，请检查已写入的内容");
   }
-  if (!editor)
-    throw new Error(
-      "X Markdown 内容块接口不可用，请刷新页面；尚未开始写入时可安全重试",
-    );
-  const state = editor.props.editorState;
+  const state = editor.editorState;
   const State = state.constructor;
   const content = state.getCurrentContent();
   if (
@@ -37,8 +20,10 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
     !content.getBlockMap ||
     !State.push ||
     !State.forceSelection
-  )
-    throw new Error("X 编辑器版本不兼容，无法导入Markdown 内容块");
+  ) {
+    if (action === "check") return { ready: false };
+    throw new Error("X 编辑器版本不兼容，请检查草稿");
+  }
   if (action === "check") return { ready: true };
   if (action === "focus") {
     const last = content.getLastBlock();
@@ -50,7 +35,7 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
       isBackward: false,
       hasFocus: true,
     });
-    editor.props.onChange(State.forceSelection(state, selection));
+    editor.onChange(State.forceSelection(state, selection));
     return { focused: true };
   }
   if (action === "read") {
@@ -166,6 +151,34 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
     ),
     selection,
   );
-  editor.props.onChange(result);
+  editor.onChange(result);
   return { inserted: true, blockKey: atomic.getKey() };
 };
+
+// 从当前正文及其 DraftJS 容器查找编辑器，兼容组件实例和函数组件。
+function findEditor(body) {
+  if (!body) return null;
+  const nodes = [
+    body,
+    body.querySelector('[data-contents="true"]'),
+    body.closest(".DraftEditor-root"),
+  ];
+  for (const node of nodes) {
+    if (!node) continue;
+    const key = Object.getOwnPropertyNames(node).find(
+      (name) =>
+        name.startsWith("__reactFiber$") ||
+        name.startsWith("__reactInternalInstance$"),
+    );
+    let fiber = key && node[key];
+    for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
+      const props = fiber.stateNode?.props ?? fiber.memoizedProps;
+      if (
+        typeof props?.editorState?.getCurrentContent === "function" &&
+        typeof props.onChange === "function"
+      )
+        return props;
+    }
+  }
+  return null;
+}

@@ -607,6 +607,29 @@ try {
   await panel.waitForFunction(() =>
     document.querySelector("#connection-text").textContent.includes("空白草稿就绪"),
   );
+  // 模拟只能通过粘贴接收内容、没有原生 Markdown 接口的编辑器。
+  await x.evaluate(() => {
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.dataset.testid = "composer";
+    editor.addEventListener("paste", event => {
+      event.preventDefault();
+      editor.append(event.clipboardData.getData("text/plain"));
+    });
+    document.body.replaceChildren(document.createElement("textarea"), editor);
+    document.querySelector("textarea").maxLength = 100;
+  });
+  await panel.locator("#source-view").click();
+  await panel.locator("#markdown").fill("# 兼容测试\n\n前文\n\n| 名称 |\n| --- |\n| 甲 |\n\n后文");
+  panel.once("dialog", dialog => dialog.dismiss());
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已取消"));
+  assert.equal(await x.locator("textarea").inputValue(), "");
+  assert.equal(await x.locator('[data-testid="composer"]').innerText(), "");
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.evaluate(() => document.querySelector("#write").click());
+  await panel.waitForFunction(() => document.querySelector("#status-message").textContent.includes("已写入 X 草稿"));
+  assert.match(await x.locator('[data-testid="composer"]').innerText(), /前文.*甲.*后文/s);
   const draftTotal = await panel.locator("#draft-count").textContent();
   const beforeClear = await panel.locator("#markdown").inputValue();
   panel.once("dialog", dialog => dialog.dismiss());

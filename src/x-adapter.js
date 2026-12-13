@@ -34,6 +34,9 @@ async function until(check) {
     "X 未确认接收内容。可能已有部分写入，请到 X 检查，勿重复导入。",
   );
 }
+const isMarkdownBlock = (segment) =>
+  segment.type === "table" || segment.type === "code";
+
 export async function writeArticle(
   payload,
   {
@@ -56,10 +59,36 @@ export async function writeArticle(
     )
   )
     throw new Error("图片尚未准备好");
-  if (payload.segments.some((s) => s.type === "table" || s.type === "code")) {
-    if (!nativeTable)
+  const hasBlocks = payload.segments.some(isMarkdownBlock);
+  if (payload.compatibleDraft && payload.compatibleDraft !== url)
+    throw new Error("草稿已切换，请重新检查连接");
+  if (nativeTable) {
+    const capability = await nativeTable({ action: "check" });
+    if (capability?.ready === false) {
+      if (hasBlocks && !payload.compatibleDraft)
+        return { needsTextFallback: true, draft: url };
+      nativeTable = null;
+    }
+  }
+  if (hasBlocks && !nativeTable) {
+    if (!payload.compatibleDraft)
       throw new Error("X 原生 Markdown 桥接不可用，尚未写入草稿");
-    await nativeTable({ action: "check" });
+    payload = {
+      ...payload,
+      segments: payload.segments.map((segment) => {
+        if (!isMarkdownBlock(segment)) return segment;
+        const text = segment.markdown;
+        const html = text
+          .split("\n")
+          .map((line) => {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = line || "\u00a0";
+            return paragraph.outerHTML;
+          })
+          .join("");
+        return { type: "html", text, html };
+      }),
+    };
   }
   const latest = inspectEditor(document, globalThis.location?.href || url);
   if (

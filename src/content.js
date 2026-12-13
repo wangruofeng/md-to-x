@@ -88,7 +88,7 @@ if (!globalThis.__mdToX) {
       .then(
         (result) => {
           try {
-            celebrate();
+            if (result.success) celebrate();
           } catch {
             /* Decoration must not turn a successful import into a failure. */
           }

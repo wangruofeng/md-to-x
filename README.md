@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.10 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.10/md-to-x-0.2.10.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.11 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.11/md-to-x-0.2.11.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 
@@ -58,7 +58,7 @@
 | [管道表格示例](examples/examples/table-demo.md) | 转为原生表格，保留行列、对齐和单元格格式。HTML 表格需先转换 |
 | 围栏代码块 | 转为原生代码块，保留语言、缩进和空行 |
 
-表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。插件会在写入前检查接口能力，X 更新编辑器后可能需要重新适配。
+表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。插件会在写入前检查接口。若原生接口不可用，普通正文仍可导入。文章含表格或代码块时，插件会询问是否将这些内容按 Markdown 原文导入。点击取消会保留空白草稿。
 
 ## 图片处理
 

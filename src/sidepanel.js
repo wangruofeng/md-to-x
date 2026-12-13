@@ -597,10 +597,19 @@ $("write").onclick = async () => {
     $("image-progress").textContent = `图片导入：0 / ${imageTotal}`;
     render();
     message("正在写入，请保持当前 X 编辑器打开…");
-    const result = await chrome.tabs.sendMessage(target.id, {
+    const sendArticle = () => chrome.tabs.sendMessage(target.id, {
       type: "MDX_WRITE",
       payload,
     });
+    let result = await sendArticle();
+    if (result.needsTextFallback) {
+      if (!confirm("当前 X 编辑器无法插入原生表格或代码块。是否将这些内容按 Markdown 原文导入？取消会保留空白草稿。")) {
+        message("已取消，尚未写入 X 草稿");
+        return;
+      }
+      payload.compatibleDraft = result.draft;
+      result = await sendArticle();
+    }
     if (result.error) throw new Error(result.error);
     if (imageTotal)
       $("image-progress").textContent =
