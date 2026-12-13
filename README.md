@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.9 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.9/md-to-x-0.2.9.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.10 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.10/md-to-x-0.2.10.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 

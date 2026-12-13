@@ -175,6 +175,10 @@ try {
   x.on("pageerror", (e) => console.log("fixture error", e.message));
   await x.goto("https://x.com/compose/articles/edit/123456");
   await x.locator('[data-testid="composer"]').waitFor();
+  await x.evaluate(() => {
+    document.querySelector("main").insertAdjacentHTML("beforeend",
+      '<div contenteditable="true" class="public-DraftEditor-content">其他编辑框</div>');
+  });
   const tabs = await worker.evaluate(() => chrome.tabs.query({}));
   const target = tabs.find((t) => t.url?.includes("/edit/123456"));
   await worker.evaluate(async (tabId) => {
@@ -201,7 +205,8 @@ try {
     target.id,
   );
   assert.equal(result.error, undefined, JSON.stringify(result));
-  assert.match(await x.locator("[contenteditable]").innerText(), /粗体/);
+  assert.match(await x.locator('[data-testid="composer"]').innerText(), /粗体/);
+  assert.equal(await x.locator('main > [contenteditable]').innerText(), "其他编辑框");
   assert.ok(
     await x
       .getByText("粗体", { exact: true })

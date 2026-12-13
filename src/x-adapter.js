@@ -1,27 +1,5 @@
-import { articleBody } from "./editor-body.js";
+import { articleNodes as nodes } from "./editor-body.js";
 
-function nodes(doc) {
-  const fields = [
-    ...doc.querySelectorAll('textarea, input[type="text"]'),
-  ].filter(
-    (field) =>
-      !field.closest('[aria-hidden="true"], [hidden], [inert]') &&
-      !field.disabled &&
-      !field.readOnly,
-  );
-  const named = fields.filter((field) =>
-    /^(添加标题|新增標題|新增標題文字|標題|标题|add (a )?title|title)$/i.test(
-      (field.placeholder || field.getAttribute("aria-label") || "").trim(),
-    ),
-  );
-  const candidates = named.length
-    ? named
-    : fields.filter((field) => field.matches('textarea[maxlength="100"]'));
-  return {
-    title: candidates.length === 1 ? candidates[0] : null,
-    body: articleBody(doc),
-  };
-}
 export function inspectEditor(document, url) {
   const location = new URL(url);
   const { title, body } = nodes(document);

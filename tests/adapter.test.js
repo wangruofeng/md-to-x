@@ -96,8 +96,33 @@ test("长 ID 草稿兼容标题长度变化和嵌套正文，保留非空保护"
   const doc = page();
   const draft = "https://x.com/compose/articles/edit/2132123771511414784";
   doc.querySelector("textarea").removeAttribute("maxlength");
-  doc.querySelector("div").outerHTML = '<div data-testid="composer"><div role="textbox" contenteditable="true">已有内容</div></div>';
+  doc.querySelector("div").outerHTML =
+    '<div data-testid="composer"><div role="textbox" contenteditable="true">已有内容</div></div>';
   assert.equal(inspectEditor(doc, draft).occupied, true);
   doc.querySelector("textarea").remove();
   assert.match(inspectEditor(doc, draft).reason, /标题框/);
+});
+
+test("页面另有 DraftJS 输入框时优先识别文章正文", () => {
+  const doc = page("已有正文");
+  doc.body.insertAdjacentHTML(
+    "afterbegin",
+    '<div contenteditable="true" class="public-DraftEditor-content"></div>',
+  );
+  assert.equal(inspectEditor(doc, url).occupied, true);
+});
+
+test("正文标记变化时识别标题所在主栏内的多行编辑器，排除发帖框并拒绝歧义", () => {
+  const doc = page();
+  doc.body.innerHTML = `<main><textarea placeholder="添加标题"></textarea>
+    <div data-testid="tweetTextarea_0" contenteditable="true" class="public-DraftEditor-content"></div>
+    <div role="textbox" aria-multiline="true" contenteditable="true">已有内容</div></main>`;
+  assert.equal(inspectEditor(doc, url).occupied, true);
+  doc
+    .querySelector("main")
+    .insertAdjacentHTML(
+      "beforeend",
+      '<div contenteditable="true" class="public-DraftEditor-content"></div>',
+    );
+  assert.equal(inspectEditor(doc, url).ready, false);
 });
