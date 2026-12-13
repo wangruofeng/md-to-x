@@ -55,6 +55,24 @@ function celebrate() {
   document.body.append(layer);
   setTimeout(() => layer.remove(), 2600);
 }
+async function receiveArticle(message, options) {
+  const url = location.href;
+  const { payload, transferId } = message;
+  if (transferId) {
+    for (const [index, segment] of payload.segments.entries()) {
+      if (segment.type !== "image") continue;
+      segment.dataURL = await chrome.runtime.sendMessage({
+        type: "MDX_GET_IMAGE",
+        transferId,
+        index,
+      });
+      if (!segment.dataURL) throw new Error("图片传输中断，尚未写入草稿");
+    }
+    if (location.href !== url) throw new Error("草稿已切换，请重新检查连接");
+  }
+  return writeArticle(payload, options);
+}
+
 if (!globalThis.__mdToX) {
   globalThis.__mdToX = true;
   let busy = false;
@@ -70,7 +88,7 @@ if (!globalThis.__mdToX) {
       return;
     }
     busy = true;
-    writeArticle(message.payload, {
+    receiveArticle(message, {
       nativeTable: async (request) => {
         const result = await chrome.runtime.sendMessage({
           type: "MDX_NATIVE_TABLE",

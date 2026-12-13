@@ -177,3 +177,25 @@ test("附件长文所有正文、标题与结尾完整保留", () => {
   const norm = (text) => text.replace(/\s/g, "");
   assert.equal(norm(output.body.textContent), norm(preview.body.textContent));
 });
+
+test("音视频按原位置转换为链接，支持嵌套 source 和本地地址映射", () => {
+  const article = parse(
+    '<audio aria-label="片段" src="./clip.mp3"></audio>\n\n<video><source src="https://example.org/demo.mp4"></video>',
+    { mediaLinks: new Map([["./clip.mp3", "https://example.org/clip.mp3"]]) },
+  );
+  assert.equal(article.media.length, 2);
+  const html = article.segments.map(segment => segment.html).join("");
+  assert.match(html, /clip\.mp3[^>]*>收听：片段<.*demo\.mp4[^>]*>观看：视频</s);
+  assert.doesNotMatch(html, /<(audio|video|source)\b/);
+});
+
+test("缺少媒体网址时保留提示，拒绝脚本链接，代码示例不计入媒体", () => {
+  const article = parse(
+    '<audio src="local.mp3"></audio>\n\n`<video src="demo.mp4"></video>`',
+    { mediaLinks: new Map([["local.mp3", "javascript:alert(1)"]]) },
+  );
+  assert.equal(article.media.length, 1);
+  assert.equal(article.media[0].href, "");
+  assert.match(article.text, /未附链接/);
+  assert.doesNotMatch(article.html, /javascript:/);
+});

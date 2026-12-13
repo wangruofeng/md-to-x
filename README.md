@@ -10,7 +10,7 @@
 <a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-**[下载 v0.2.11 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.11/md-to-x-0.2.11.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
+**[下载 v0.2.12 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.12/md-to-x-0.2.12.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
 </div>
 
@@ -79,6 +79,14 @@
 
 - **本地图片找不到**：检查相对路径和同名文件冲突。关闭侧栏后，重新打开文章需再次选择图片文件夹。
 - **网络图片加载失败**：使用可直接访问的图片地址。下载请求不携带 Cookie，也不跟随重定向。需要登录或启用了防盗链的图片可先保存到本地再引用。
+
+插件逐张传输图片，避免多图文章的 Base64 数据超过 Chrome 单条消息的 64 MiB 上限。
+
+## 音频和视频
+
+插件会在写入前提示文章中的 HTML `<audio>` 和 `<video>` 数量。网络音视频会转换成可点击的收听或观看链接。本地文件可展开编辑区下方的音视频提示，填写对应的线上地址并按回车，地址会随草稿保存。
+
+缺少链接的项目会保留文字提示。插件不会上传音视频文件。
 
 ## 本地草稿与快捷键
 

@@ -25,6 +25,7 @@ let filename = "未命名.md",
 const remoteLoads = new Map();
 const remoteAttempts = new Set();
 let documentGeneration = 0;
+let mediaLinks = new Map();
 const source = $("markdown");
 const editValue = () => ({
   source: source.value,
@@ -44,6 +45,7 @@ const snapshot = () => ({
   filename,
   updatedAt: Date.now(),
   history: history.serialize(),
+  mediaLinks: [...mediaLinks],
 });
 async function save() {
   try {
@@ -77,6 +79,39 @@ function imageState() {
   $("image-summary").textContent =
     `${article?.images.length || 0} 张图片 · ${article?.images.filter((i) => imageData(i.src)).length || 0} 张就绪`;
 }
+function mediaSummary(media) {
+  const linked = media.filter(item => item.href).length;
+  return `${media.length} 个音视频无法内嵌，${linked} 个转为链接，${media.length - linked} 个缺少链接`;
+}
+
+function renderMedia(media) {
+  const list = $("media-list");
+  list.replaceChildren();
+  for (const item of media) {
+    const row = document.createElement("label");
+    row.textContent = item.kind + " · " + (item.src || item.label).slice(0, 100);
+    if (item.editable) {
+      const input = document.createElement("input");
+      input.type = "url";
+      input.placeholder = "填入 https:// 地址后按回车应用";
+      input.value = mediaLinks.get(item.src) || "";
+      input.onkeydown = event => {
+        if (event.key === "Enter") input.blur();
+      };
+      input.onchange = () => {
+        mediaLinks.set(item.src, input.value.trim());
+        render();
+        save();
+      };
+      row.append(input);
+    }
+    const status = document.createElement("span");
+    status.textContent = item.href ? "将转为链接" : "仅保留文字提示";
+    row.append(status);
+    list.append(row);
+  }
+}
+
 function render() {
   $("clear-content").disabled = busy || !(source.value || $("article-title").value);
   try {
@@ -84,6 +119,7 @@ function render() {
       document,
       title: $("article-title").value,
       filename,
+      mediaLinks,
     });
     if (!$("article-title").value && source.value.trim())
       $("article-title").value = article.title;
@@ -108,8 +144,11 @@ function render() {
       }
     });
     $("preview").replaceChildren(template.content);
-    $("checks").hidden = !article.warnings.length;
-    $("checks-summary").textContent = `${article.warnings.length} 项格式提示`;
+    $("checks").hidden = !article.warnings.length && !article.media.length;
+    $("checks-summary").textContent = article.media.length
+      ? mediaSummary(article.media)
+      : `${article.warnings.length} 项格式提示`;
+    renderMedia(article.media);
     $("check-list").replaceChildren(
       ...article.warnings.map((text) => {
         const li = document.createElement("li");
@@ -136,6 +175,8 @@ function load(data) {
   documentGeneration++;
   remoteLoads.clear();
   remoteAttempts.clear();
+  mediaLinks = new Map(data.mediaLinks || []);
+  $("checks").open = false;
   filename = data.filename || "未命名.md";
   source.value = data.source || "";
   $("article-title").value = data.title || "";
@@ -557,9 +598,42 @@ $("check-editor").onclick = async () => {
     $("connection-text").textContent = "尚未连接 X 编辑器";
   }
 };
+// 每张图片最多 15 MiB。单独响应图片请求，避免整篇 Base64 超过 Chrome 的消息上限。
+async function transferArticle(tabId, payload) {
+  const transferId = crypto.randomUUID();
+  const segments = payload.segments.map((segment) =>
+    segment.type === "image" ? { type: "image" } : segment,
+  );
+  function provideImage(request, sender, reply) {
+    if (
+      request.type !== "MDX_GET_IMAGE" ||
+      request.transferId !== transferId ||
+      sender.id !== chrome.runtime.id ||
+      sender.tab?.id !== tabId ||
+      sender.frameId !== 0
+    ) return;
+    const segment = payload.segments[request.index];
+    if (segment?.type === "image") reply(segment.dataURL);
+  }
+  chrome.runtime.onMessage.addListener(provideImage);
+  try {
+    return await chrome.tabs.sendMessage(tabId, {
+      type: "MDX_WRITE",
+      transferId,
+      payload: { ...payload, segments },
+    });
+  } finally {
+    chrome.runtime.onMessage.removeListener(provideImage);
+  }
+}
+
 $("write").onclick = async () => {
   if (busy || !article) return;
   try {
+    if (article.media.length) {
+      $("checks").open = true;
+      if (!confirm(mediaSummary(article.media) + "。缺少链接的项目仅保留文字提示。继续写入？取消后可展开导入检查填写地址。")) return;
+    }
     const generation = documentGeneration;
     await prepareRemoteImages(true);
     if (generation !== documentGeneration) return;
@@ -597,10 +671,7 @@ $("write").onclick = async () => {
     $("image-progress").textContent = `图片导入：0 / ${imageTotal}`;
     render();
     message("正在写入，请保持当前 X 编辑器打开…");
-    const sendArticle = () => chrome.tabs.sendMessage(target.id, {
-      type: "MDX_WRITE",
-      payload,
-    });
+    const sendArticle = () => transferArticle(target.id, payload);
     let result = await sendArticle();
     if (result.needsTextFallback) {
       if (!confirm("当前 X 编辑器无法插入原生表格或代码块。是否将这些内容按 Markdown 原文导入？取消会保留空白草稿。")) {

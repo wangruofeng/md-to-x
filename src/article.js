@@ -48,9 +48,41 @@ function safeImage(src) {
   );
 }
 
+function mediaURL(value) {
+  try {
+    const url = new URL(value);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
+      return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+function convertMedia(preview, links) {
+  const media = [];
+  for (const player of preview.querySelectorAll("audio, video")) {
+    const kind = player.localName === "audio" ? "音频" : "视频";
+    const sources = [player, ...player.querySelectorAll("source")]
+      .map(node => node.getAttribute("src")?.trim()).filter(Boolean);
+    const src = sources[0] || "";
+    const label = player.getAttribute("aria-label") || player.title || kind;
+    const direct = sources.map(mediaURL).find(Boolean) ||
+      mediaURL(player.querySelector("a[href]")?.getAttribute("href"));
+    const href = direct || mediaURL(links.get(src));
+    media.push({ kind, src, label, href, editable: !direct && !!src });
+    const replacement = preview.ownerDocument.createElement(href ? "a" : "span");
+    if (href) replacement.setAttribute("href", href);
+    replacement.textContent = href ? (kind === "音频" ? "收听" : "观看") + "：" + label : "【" + label + "未附链接】";
+    player.replaceWith(replacement);
+  }
+  for (const source of preview.querySelectorAll("source")) source.remove();
+  return media;
+}
+
 export function parseArticle(
   source,
-  { document = globalThis.document, title = "", filename = "" } = {},
+  { document = globalThis.document, title = "", filename = "", mediaLinks = new Map() } = {},
 ) {
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES)
     throw new Error("Markdown 超过 2 MB，请拆分后导入。");
@@ -113,7 +145,7 @@ export function parseArticle(
   const html = purifier.sanitize(
     marked.parser(tokens, { gfm: true, renderer }),
     {
-      ALLOWED_TAGS: allowedTags,
+      ALLOWED_TAGS: [...allowedTags, "audio", "video", "source"],
       ALLOWED_ATTR: [
         "href",
         "src",
@@ -129,6 +161,7 @@ export function parseArticle(
   );
   const preview = document.createElement("div");
   preview.innerHTML = html;
+  const media = convertMedia(preview, mediaLinks);
   for (const img of preview.querySelectorAll("img")) {
     if (!safeImage(img.getAttribute("src"))) img.remove();
   }
@@ -229,6 +262,7 @@ export function parseArticle(
     html: preview.innerHTML,
     text: preview.textContent.trim(),
     images,
+    media,
     stats,
     warnings,
     segments,
