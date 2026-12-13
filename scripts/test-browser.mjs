@@ -594,6 +594,27 @@ try {
   await x.reload();
   await x.getByText(/能够支撑选型的证据/).waitFor();
 
+  await x.goto("https://x.com/compose/articles");
+  await x.setContent(`<main><button onclick="location.href='/compose/articles/edit/2132123771511414784'">撰写文章</button></main>`);
+  await worker.evaluate(id => chrome.tabs.update(id, {active:true}), target.id);
+  await panel.evaluate(() => document.querySelector("#check-editor").click());
+  await x.waitForURL("**/edit/2132123771511414784");
+  await panel.waitForFunction(() =>
+    document.querySelector("#connection-text").textContent.includes("空白草稿就绪"),
+  );
+  const draftTotal = await panel.locator("#draft-count").textContent();
+  const beforeClear = await panel.locator("#markdown").inputValue();
+  panel.once("dialog", dialog => dialog.dismiss());
+  await panel.locator("#clear-content").click();
+  assert.equal(await panel.locator("#markdown").inputValue(), beforeClear);
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.locator("#clear-content").click();
+  await panel.locator("#welcome").waitFor();
+  await panel.reload();
+  await panel.locator("#welcome").waitFor();
+  assert.equal(await panel.locator("#markdown").inputValue(), "");
+  assert.equal(await panel.locator("#article-title").inputValue(), "");
+  assert.equal(await panel.locator("#draft-count").textContent(), draftTotal);
   assert.deepEqual(errors, []);
   console.log(
     "浏览器检查通过：文件导入、侧栏预览、草稿恢复、400px 布局、网络图片自动加载、真实 DraftJS 富文本和图片传递、多表格顺序/对齐/格式、代码块语言/缩进/空行/混排/保存重载、覆盖保护",

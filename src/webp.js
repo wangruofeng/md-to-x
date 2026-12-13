@@ -25,42 +25,62 @@ export async function prepareWebP(file, maxBytes) {
   });
   try {
     await decoder.tracks.ready;
-    const { frameCount, repetitionCount } = decoder.tracks.selectedTrack;
-    const gif = GIFEncoder();
-    let ctx;
-    for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
-      const { image } = await decoder.decode({ frameIndex });
-      try {
-        const { displayWidth: width, displayHeight: height } = image;
-        ctx ??= new OffscreenCanvas(width, height).getContext("2d", {
-          willReadFrequently: true,
-        });
-        ctx.globalCompositeOperation = "copy";
-        ctx.drawImage(image, 0, 0);
-        const { data } = ctx.getImageData(0, 0, width, height);
-        // 每帧使用独立调色板，索引 0 留给透明背景。
-        const palette = quantize(data, 255);
-        const pixels = applyPalette(data, palette);
-        for (let i = 0; i < pixels.length; i++)
-          pixels[i] = data[i * 4 + 3] < 128 ? 0 : pixels[i] + 1;
-        palette.unshift([0, 0, 0]);
-        gif.writeFrame(pixels, width, height, {
-          palette,
-          transparent: true,
-          transparentIndex: 0,
-          dispose: 2,
-          delay: image.duration / 1000,
-          repeat: repetitionCount === Infinity ? 0 : repetitionCount || -1,
-        });
-        if (gif.bytesView().length >= maxBytes)
-          throw new Error("动画 WebP 转成 GIF 后超过 15 MB");
-      } finally {
-        image.close();
-      }
+    let scale = 1;
+    for (const colors of [255, 127, 127, 63, 63]) {
+      const { blob, estimatedBytes } = await encodeAnimation(
+        decoder,
+        maxBytes,
+        scale,
+        colors,
+      );
+      if (blob) return blob;
+      // 像素数随边长平方变化。留出余量，限制单次缩小幅度。
+      const ratio = Math.sqrt((maxBytes * 0.9) / estimatedBytes);
+      scale *= Math.max(0.4, Math.min(0.9, ratio));
     }
-    gif.finish();
-    return new Blob([gif.bytesView()], { type: "image/gif" });
+    throw new Error("动画自动压缩后仍超过 15 MB，请缩短动画或降低帧率");
   } finally {
     decoder.close();
   }
+}
+
+async function encodeAnimation(decoder, maxBytes, scale, colors) {
+  const { frameCount, repetitionCount } = decoder.tracks.selectedTrack;
+  const gif = GIFEncoder();
+  let ctx;
+  for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+    const { image } = await decoder.decode({ frameIndex });
+    try {
+      const width = Math.max(1, Math.round(image.displayWidth * scale));
+      const height = Math.max(1, Math.round(image.displayHeight * scale));
+      ctx ??= new OffscreenCanvas(width, height).getContext("2d", {
+        willReadFrequently: true,
+      });
+      ctx.globalCompositeOperation = "copy";
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, width, height);
+      // 每帧使用独立调色板，索引 0 留给透明背景。
+      const palette = quantize(data, colors, { format: "rgb444" });
+      const pixels = applyPalette(data, palette);
+      for (let i = 0; i < pixels.length; i++)
+        pixels[i] = data[i * 4 + 3] < 128 ? 0 : pixels[i] + 1;
+      palette.unshift([0, 0, 0]);
+      gif.writeFrame(pixels, width, height, {
+        palette,
+        transparent: true,
+        transparentIndex: 0,
+        dispose: 2,
+        delay: image.duration / 1000,
+        repeat: repetitionCount === Infinity ? 0 : repetitionCount || -1,
+      });
+      // 预留 GIF 结束字节，超限时按已编码帧的平均体积估算整段大小。
+      const bytes = gif.bytesView().length;
+      if (bytes >= maxBytes)
+        return { estimatedBytes: (bytes * frameCount) / (frameIndex + 1) };
+    } finally {
+      image.close();
+    }
+  }
+  gif.finish();
+  return { blob: new Blob([gif.bytesView()], { type: "image/gif" }) };
 }

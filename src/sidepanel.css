@@ -246,7 +246,11 @@ h1 {
   text-overflow: ellipsis;
   max-width: 200px;
 }
-#save-state {
+.document-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 .toolbar {

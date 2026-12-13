@@ -78,6 +78,7 @@ function imageState() {
     `${article?.images.length || 0} 张图片 · ${article?.images.filter((i) => imageData(i.src)).length || 0} 张就绪`;
 }
 function render() {
+  $("clear-content").disabled = busy || !(source.value || $("article-title").value);
   try {
     article = parseArticle(source.value, {
       document,
@@ -239,23 +240,97 @@ async function prepareFile(file, path) {
     throw new Error("图片仅支持 PNG/JPEG/WebP/GIF/SVG，且不能超过 15 MB");
   return readData(file);
 }
+// 在 X 文章主页的隔离环境中运行，只点击唯一可见的新建入口。
+async function clickNewArticle() {
+  const labels =
+    /^(?:新建文章|撰写文章|写文章|创建文章|新增文章|撰寫文章|寫文章|建立文章|撰写|撰寫|write|write (?:an )?article|new article|create (?:an )?article)$/i;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    if (
+      location.origin !== "https://x.com" ||
+      !/^\/compose\/articles\/?$/.test(location.pathname)
+    )
+      return false;
+    const controls = document.querySelectorAll(
+      'main :is(button, [role="button"], a[href]), [data-testid="primaryColumn"] :is(button, [role="button"], a[href])',
+    );
+    const buttons = [...controls].filter((el) => {
+      if (
+        !el.getClientRects().length ||
+        el.closest(
+          '[hidden], [aria-hidden="true"], [aria-disabled="true"], :disabled, article, [role="listitem"]',
+        )
+      )
+        return false;
+      const link = el.closest("a[href]");
+      if (
+        link &&
+        !/^https:\/\/x\.com\/compose\/articles\/new\/?$/.test(link.href)
+      )
+        return false;
+      return [el.innerText, el.getAttribute("aria-label"), el.title].some(
+        (label) => labels.test(label?.trim()),
+      );
+    });
+    if (buttons.length > 1) return false;
+    if (buttons.length === 1) {
+      buttons[0].click();
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
+}
+
+let openingDraft = false;
+async function openDraft(tabId) {
+  if (openingDraft) throw new Error("正在新建文章，请稍候");
+  openingDraft = true;
+  try {
+    message("正在 X 文章主页新建空白草稿…");
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: clickNewArticle,
+    });
+    if (!result)
+      throw new Error("未能确定新建入口，请在 X 中手动新建文章后重试");
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const tab = await chrome.tabs.get(tabId);
+      if (!tab.active) throw new Error("请切回 X 文章标签页后重试");
+      if (
+        tab.url?.startsWith("https://x.com/compose/articles/edit/") &&
+        tab.status === "complete"
+      )
+        return;
+    }
+    throw new Error("尚未进入编辑页，请确认 X 中的草稿状态后重试");
+  } finally {
+    openingDraft = false;
+  }
+}
+
 async function editor() {
   if (!extension) throw new Error("请先在 Chrome 加载 dist 文件夹中的扩展");
   const [active] = await chrome.tabs.query({
     active: true,
     lastFocusedWindow: true,
   });
-  if (!active?.url?.startsWith("https://x.com/compose/articles/edit/"))
+  if (/^https:\/\/x\.com\/compose\/articles\/?(?:[?#]|$)/.test(active?.url))
+    await openDraft(active.id);
+  else if (!active?.url?.startsWith("https://x.com/compose/articles/edit/"))
     throw new Error("请在当前标签页打开 X 文章的空白草稿");
   await chrome.scripting.executeScript({
     target: { tabId: active.id },
     files: ["content.js"],
   });
-  const result = await chrome.tabs.sendMessage(active.id, {
-    type: "MDX_INSPECT",
-  });
-  if (!result.ready) throw new Error(result.reason);
-  return { id: active.id, ...result };
+  for (let attempt = 0; ; attempt++) {
+    const result = await chrome.tabs.sendMessage(active.id, {
+      type: "MDX_INSPECT",
+    });
+    if (result.ready) return { id: active.id, ...result };
+    if (attempt >= 12) throw new Error(result.reason);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 $("demo-banner").hidden = extension;
 document
@@ -375,6 +450,15 @@ document.addEventListener("keydown", (e) => {
   clearTimeout(timer);
   save();
 });
+$("clear-content").onclick = () => {
+  if (busy || !confirm("清空当前标题、正文和图片？此操作无法撤销。已保存的草稿和 X 上的文章会保留。")) return;
+  $("file-input").value = "";
+  $("folder-input").value = "";
+  $("image-progress").hidden = true;
+  load({});
+  view(false);
+  message("已清空当前内容");
+};
 $("save-draft").onclick = () =>
   addDraft().then(
     () => {
@@ -476,7 +560,9 @@ $("check-editor").onclick = async () => {
 $("write").onclick = async () => {
   if (busy || !article) return;
   try {
+    const generation = documentGeneration;
     await prepareRemoteImages(true);
+    if (generation !== documentGeneration) return;
     const payload = {
       title: $("article-title").value,
       segments: article.segments.map((s) =>
@@ -493,6 +579,7 @@ $("write").onclick = async () => {
       throw new Error("请先准备全部图片，再写入 X");
     }
     const target = await editor();
+    if (generation !== documentGeneration) return;
     if (target.occupied) throw new Error("请新建空白草稿，现有内容不会被覆盖");
     busy = true;
     document.querySelectorAll("button,input,textarea").forEach((el) => {

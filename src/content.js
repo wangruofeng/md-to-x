@@ -1,9 +1,8 @@
+import { articleBody } from "./editor-body.js";
 import { inspectEditor, writeArticle } from "./x-adapter.js";
 function celebrate() {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const body = document.querySelector(
-    '[data-testid="composer"][contenteditable="true"]',
-  );
+  const body = articleBody(document);
   if (!body) return;
   const rect = body.getBoundingClientRect();
   const x = Math.max(16, Math.min(innerWidth - 16, rect.left + rect.width / 2));

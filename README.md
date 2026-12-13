@@ -1,51 +1,88 @@
+<div align="center">
+
+<img src="public/icons/128.png" width="72" alt="MD to X">
+
 # MD to X · 长文工作台
 
-在 Chrome 侧边栏导入、编辑和预览 Markdown，一键写入 X Articles 空白草稿。
+在 Chrome 侧边栏编辑、预览 Markdown，将正文、图片、表格和代码块一起写入 X Articles 空白草稿。
 
-无需额外账号或后端。文章保存在本机，发布由你在 X 中完成。
+<a href="https://github.com/wangruofeng/md-to-x/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/wangruofeng/md-to-x?style=flat-square&amp;label=Release"></a>
+<a href="#安装"><img alt="Chrome 116+" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?style=flat-square"></a>
+<a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-238636?style=flat-square"></a>
 
-## 功能
+**[下载 v0.2.9 扩展包](https://github.com/wangruofeng/md-to-x/releases/download/v0.2.9/md-to-x-0.2.9.zip)** · [安装](#安装) · [导入文章](#导入文章) · [图片处理](#图片处理) · [开发与测试](#开发与测试)
 
-- **Markdown 编辑与预览**：支持标题、副标题、粗体、斜体、有序/无序列表、引用、链接和图片快捷入口。
-- **原生表格和代码块**：保留表格行列、对齐和单元格格式；代码块保留语言、缩进和空行。
-- **标题适配**：正文 H2/H3 分别转换为 X 的标题/副标题，更深层级按副标题导入。文章标题优先读取 frontmatter 的 `title`、首个 H1 或文件名，也可手动修改。
-- **图片导入**：自动加载网络图片，按文章所在文件夹匹配本地图片。自 0.2.7 起，SVG 自动转为 WebP。自 0.2.8 起，动画 WebP 自动转为 GIF。写入时显示图片进度。
-- **长文校验**：分段写入，结束后检查正文、表格和代码块是否完整；成功后显示彩带效果。
-- **本地草稿**：自动保存当前文章，支持保存、打开及删除最多 20 份草稿。存入草稿后清空编辑区。
-- **编辑历史**：正文、标题和工具栏操作支持撤销、重做；当前文章及历史重新打开后可恢复。
+</div>
 
 ## 安装
 
-要求 Chrome 116 或更新版本，以及 Node.js 22 或更新版本。
+需要 Chrome 116 或更新版本。写入草稿时，X 账号需具备 Articles 创作权限。
 
-```bash
-git clone https://github.com/wangruofeng/md-to-x.git
-cd md-to-x
-npm ci
-npm run build
+1. 打开 [最新 Release](https://github.com/wangruofeng/md-to-x/releases/latest)，下载附件中以 `md-to-x-` 开头的 ZIP，解压到准备长期保留的目录。
+2. 在 Chrome 地址栏打开 `chrome://extensions`，开启「开发者模式」。
+3. 点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的文件夹。
+4. 点击扩展图标打开侧边栏。首次使用可点击「先试一篇示例」，切换源码和预览查看效果。
+
+## 导入文章
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/images/source.png" alt="侧栏源码视图，显示 Markdown 标题、粗体和链接" width="100%"><br>
+<strong>编辑 Markdown</strong><br>
+用工具栏插入标题、引用、列表和链接。
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/images/preview.png" alt="同一篇示例的预览，显示标题、列表和引用排版" width="100%"><br>
+<strong>预览文章</strong><br>
+写入前检查标题层级、强调和段落排版。
+</td>
+</tr>
+</table>
+
+1. **准备正文。** 拖入 `.md` 或 `.markdown` 文件（最大 2 MB），也可以直接粘贴 Markdown。检查自动提取的标题，必要时手动修改。
+2. **准备图片。** 网络图片自动加载。有本地图片时，打开「图片」→「选择图片文件夹」，选中文章所在目录，等所有图片就绪。
+3. **写入草稿。** 打开 [X 文章主页](https://x.com/compose/articles)，点击「检查连接」会自动新建空白草稿，确认连接后点击「写入 X」。也可在主页直接点击「写入 X」完成新建和导入。若已打开编辑页，插件会检查当前草稿。
+4. **检查并发布。** 插件会分段写入并校验正文、表格和代码块。等 X 完成图片上传和草稿保存后，检查排版并手动发布。
+
+> [!IMPORTANT]
+> 插件只写入空白草稿。如果导入中断，部分内容可能已经写入。先检查 X 中的草稿，需要重试时请新建空白草稿。
+
+## 格式支持
+
+| Markdown 内容 | 写入 X 后的效果 |
+| --- | --- |
+| 文章标题 | 依次从 frontmatter 的 `title`、首个 H1、文件名中提取，可手动修改 |
+| 正文标题 | H2 对应标题，H3 及更深层级对应副标题 |
+| 富文本 | 支持粗体、斜体、引用、链接、有序列表和无序列表 |
+| [管道表格示例](examples/examples/table-demo.md) | 转为原生表格，保留行列、对齐和单元格格式。HTML 表格需先转换 |
+| 围栏代码块 | 转为原生代码块，保留语言、缩进和空行 |
+
+表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。插件会在写入前检查接口能力，X 更新编辑器后可能需要重新适配。
+
+## 图片处理
+
+每张图片在转换前后都需控制在 **15 MB** 以内。格式转换在浏览器本地完成。动画 GIF 超限时，插件会自动缩小尺寸、减少颜色并重试，保留帧数和播放节奏。
+
+| 输入格式 | 写入格式 | 处理方式 |
+| --- | --- | --- |
+| PNG、JPEG、GIF、静态 WebP | 原格式 | 直接导入 |
+| 动画 WebP | GIF | 支持本地、网络及 Base64 内嵌图片。GIF 的颜色和半透明效果可能与原图有差异 |
+| SVG | WebP | 支持本地和网络图片，保留透明背景，最长边最多 4096 像素 |
+
+例如，文章 `notes/post.md` 引用了以下图片，选择图片文件夹时应选 `notes/`，插件会按相对路径查找子目录中的文件。
+
+```markdown
+![操作演示](./imgs/demo.webp)
+![架构图](./imgs/architecture.svg)
 ```
 
-1. 在 Chrome 地址栏打开 `chrome://extensions`。
-2. 开启「开发者模式」，点击「加载已解压的扩展程序」。
-3. 选择本项目的 `dist` 文件夹。
-4. 点击扩展图标，打开 MD to X 侧边栏。
+- **本地图片找不到**：检查相对路径和同名文件冲突。关闭侧栏后，重新打开文章需再次选择图片文件夹。
+- **网络图片加载失败**：使用可直接访问的图片地址。下载请求不携带 Cookie，也不跟随重定向。需要登录或启用了防盗链的图片可先保存到本地再引用。
 
-更新源码后，重新运行 `npm run build`，在扩展管理页面点击重新加载，并刷新 X 页面。
+## 本地草稿与快捷键
 
-## 使用
-
-1. 导入 `.md` / `.markdown` 文件，或直接粘贴正文。
-2. 编辑内容、切换预览，检查文章标题和排版。
-3. 有本地图片时，在「图片」中选择文章所在文件夹；网络图片自动准备。
-4. 在 X 的「文章」中新建**空白草稿**，保持该标签页为当前页面。
-5. 点击「检查连接」，然后「写入 X」。
-6. 等待导入结束，到 X 检查正文、图片和保存状态，再手动发布。
-
-X 账号需具备 Articles 创作权限。插件不会点击发布，也不会覆盖已有内容的草稿。
-
-SVG 的引用方式与其他图片相同。本地示例为 `![架构图](imgs/architecture.svg)`，网络示例为 `![架构图](https://example.com/architecture.svg)`。本地示例需选择包含 `imgs` 子目录的文章文件夹。
-
-### 快捷键
+侧栏自动保存当前文章，关闭后可恢复正文、标题和编辑历史。点击「存草稿」会另存一个版本并清空编辑区，可在「草稿」中打开或删除，最多保留 20 份。点击「清空内容」并确认后，当前标题、正文、图片和编辑历史会被清空，已存草稿及 X 上的文章会保留。
 
 | 操作 | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -55,17 +92,7 @@ SVG 的引用方式与其他图片相同。本地示例为 `![架构图](imgs/ar
 | 加粗 | ⌘ B | Ctrl B |
 | 斜体 | ⌘ I | Ctrl I |
 
-编辑历史最多保留最近 100 步，长文按约 4 MiB 历史文本预算提前淘汰旧记录；旧版本草稿从更新后开始记录历史。保存快捷键保存当前编辑状态，「存草稿」另存一个草稿版本。
-
-### 支持范围与限制
-
-- Markdown 文档最多 2 MB。支持 PNG、JPEG、WebP、GIF 和 SVG 图片，每张最多 15 MB。动画 WebP 在浏览器本地自动转为 GIF，静态 WebP 保留原格式。转换后的 GIF 也需在 15 MB 以内，颜色和半透明效果受 GIF 格式限制。通过 Markdown 图片语法引用的本地或网络 SVG 会自动转成 WebP，保留透明背景，最长边最多 4096 像素。
-- 本地图片按相对路径匹配；同名文件冲突时会报错。图片数据只保留在当前侧栏会话，重新打开后需重新加载本地图片。
-- 网络图片需使用直接图片地址；不携带 Cookie，并拒绝下载重定向。防盗链、登录或重定向可能导致加载失败。
-- 支持 Markdown 管道表格；HTML 表格请先转换。
-- 表格和代码块依赖 X 未公开的 DraftJS 编辑器接口。X 更新后可能需要调整；写入前会检查接口能力。
-- **导入失败时可能已有部分内容写入。请先检查 X 草稿，不要在同一草稿重复导入。**
-- 编辑器接收图片不等于 X 服务端上传完成，仍需在 X 确认图片与保存状态。
+撤销与重做覆盖正文、标题和工具栏操作。历史最多保留 100 步，长文达到约 4 MiB 的历史文本预算时会提前移除旧记录。旧版草稿从升级后开始记录历史。
 
 ## 权限与隐私
 
@@ -82,16 +109,22 @@ SVG 的引用方式与其他图片相同。本地示例为 `![架构图](imgs/ar
 
 ## 开发与测试
 
+从源码构建需要 Node.js 22 或更新版本。
+
 ```bash
+git clone https://github.com/wangruofeng/md-to-x.git
+cd md-to-x
+npm ci
+npm run build               # 生成可加载的 dist 目录
 npm run dev                 # 侧栏界面预览，不连接 X 编辑器
 npm run check               # 单元测试及扩展构建
 npx playwright install chromium
 npm run test:e2e            # 独立浏览器端到端测试
 ```
 
-已有 Chromium 时，可使用 `CHROMIUM_PATH` 指定其可执行文件。
+开发时在扩展管理页加载 `dist/`。更新代码后重新构建，点击扩展的重新加载按钮并刷新 X 页面。已有 Chromium 时，可使用 `CHROMIUM_PATH` 指定其可执行文件。
 
-浏览器测试使用独立临时用户目录，将 X 请求拦截到本地 DraftJS 测试编辑器，不使用个人登录信息。覆盖编辑预览、草稿、撤销与重做持久化、语法快捷入口、非空保护、富文本、表格和代码块顺序，以及附件长文的全文比对、保存与重载。图片测试验证本地和网络 SVG 均以保留尺寸和透明背景的 WebP 传入测试编辑器。实际上传状态需在 X 草稿中确认。
+浏览器测试使用独立临时用户目录，将 X 请求拦截到本地 DraftJS 测试编辑器，不使用个人登录信息。覆盖编辑预览、草稿、撤销与重做持久化、语法快捷入口、非空保护、富文本、表格和代码块顺序，以及附件长文的全文比对、保存与重载。图片测试验证本地和网络 SVG 均以保留尺寸和透明背景的 WebP 传入测试编辑器。动画 WebP 测试会从本地、网络和 Base64 三种来源导入图片，解码生成的 GIF，核对帧数和每帧时长。
 
 ```text
 src/                 编辑、解析、历史、X 适配与原生内容块桥接
@@ -106,7 +139,7 @@ docs/                设计和实现调研记录
 
 交互参考 [XXD xPoster](https://chromewebstore.google.com/detail/xxd-xposter-drop-in-markd/iimkimodgdjnnmdopeolboakhjmhfbbj) 的原生侧栏体验。本项目独立实现，不包含其源码或品牌资产，也不代表与其存在关联。
 
-依赖 [Marked](https://github.com/markedjs/marked)、[DOMPurify](https://github.com/cure53/DOMPurify) 和 [yaml](https://github.com/eemeli/yaml)；开发测试使用 DraftJS、React、Playwright 和 esbuild。依赖各自遵循其许可证。
+依赖 [Marked](https://github.com/markedjs/marked)、[DOMPurify](https://github.com/cure53/DOMPurify)、[yaml](https://github.com/eemeli/yaml) 和 [gifenc](https://github.com/mattdesl/gifenc)；开发测试使用 DraftJS、React、Playwright 和 esbuild。依赖各自遵循其许可证。
 
 ## 许可证
 

@@ -1,17 +1,39 @@
-const nodes = (doc) => ({
-  title: doc.querySelector(
-    'textarea[maxlength="100"]:not([aria-hidden="true"])',
-  ),
-  body: doc.querySelector('[data-testid="composer"][contenteditable="true"]'),
-});
+import { articleBody } from "./editor-body.js";
+
+function nodes(doc) {
+  const fields = [
+    ...doc.querySelectorAll('textarea, input[type="text"]'),
+  ].filter(
+    (field) =>
+      !field.closest('[aria-hidden="true"], [hidden], [inert]') &&
+      !field.disabled &&
+      !field.readOnly,
+  );
+  const named = fields.filter((field) =>
+    /^(添加标题|新增標題|新增標題文字|標題|标题|add (a )?title|title)$/i.test(
+      (field.placeholder || field.getAttribute("aria-label") || "").trim(),
+    ),
+  );
+  const candidates = named.length
+    ? named
+    : fields.filter((field) => field.matches('textarea[maxlength="100"]'));
+  return {
+    title: candidates.length === 1 ? candidates[0] : null,
+    body: articleBody(doc),
+  };
+}
 export function inspectEditor(document, url) {
   const location = new URL(url);
   const { title, body } = nodes(document);
-  const ready =
+  const validPage =
     location.origin === "https://x.com" &&
-    /^\/compose\/articles\/edit\/\d+(\/focus)?\/?$/.test(location.pathname) &&
-    !!title &&
-    !!body;
+    /^\/compose\/articles\/edit\/\d+(\/focus)?\/?$/.test(location.pathname);
+  const ready = validPage && !!title && !!body;
+  const missing = [!title && "标题框", !body && "正文编辑区"].filter(Boolean);
+  let reason = "";
+  if (!validPage) reason = "请打开 X 文章编辑页";
+  else if (!ready)
+    reason = "未识别到 X 文章的" + missing.join("和") + "，请刷新编辑页后重试";
   return {
     ready,
     occupied:
@@ -21,7 +43,7 @@ export function inspectEditor(document, url) {
         body.textContent.replace(/[\u200b-\u200d\ufeff]/g, "").trim() ||
         body.querySelector('img,video,[data-block-type="atomic"]')
       ),
-    reason: ready ? "" : "请在 X 文章中打开一个空白草稿",
+    reason,
   };
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -71,7 +93,9 @@ export async function writeArticle(
   const { title, body } = nodes(document);
   const win = document.defaultView;
   Object.getOwnPropertyDescriptor(
-    win.HTMLTextAreaElement.prototype,
+    title instanceof win.HTMLInputElement
+      ? win.HTMLInputElement.prototype
+      : win.HTMLTextAreaElement.prototype,
     "value",
   ).set.call(title, payload.title);
   title.dispatchEvent(new win.Event("input", { bubbles: true }));

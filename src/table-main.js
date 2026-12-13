@@ -1,3 +1,4 @@
+import { articleBody } from "./editor-body.js";
 // Runs only in the page's MAIN world. No page-message listener is exposed.
 globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
   if (
@@ -5,9 +6,7 @@ globalThis.__mdxNativeTable = function ({ action, marker, markdown }) {
     !/^\/compose\/articles\/edit\/\d+(\/focus)?\/?$/.test(location.pathname)
   )
     throw new Error("当前页面不是 X 长文草稿");
-  const element = document.querySelector(
-    '[data-testid="composer"][contenteditable="true"]',
-  );
+  const element = articleBody(document);
   const key =
     element &&
     Object.keys(element).find(

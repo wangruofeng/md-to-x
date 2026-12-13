@@ -91,3 +91,13 @@ test("原生表格接口不可用时，在修改标题和正文之前停止", as
   assert.equal(doc.querySelector("textarea").value, "");
   assert.equal(doc.querySelector("[contenteditable]").textContent, "");
 });
+
+test("长 ID 草稿兼容标题长度变化和嵌套正文，保留非空保护", () => {
+  const doc = page();
+  const draft = "https://x.com/compose/articles/edit/2132123771511414784";
+  doc.querySelector("textarea").removeAttribute("maxlength");
+  doc.querySelector("div").outerHTML = '<div data-testid="composer"><div role="textbox" contenteditable="true">已有内容</div></div>';
+  assert.equal(inspectEditor(doc, draft).occupied, true);
+  doc.querySelector("textarea").remove();
+  assert.match(inspectEditor(doc, draft).reason, /标题框/);
+});
